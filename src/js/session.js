@@ -1,0 +1,134 @@
+// Login, starting the app, and keeping the screen up to date with the server.
+//
+// SESSION is what the app is showing:
+//   starting     checking a saved login and loading the data
+//   login        the login form
+//   unreachable  no connection to the server at startup
+//   ready        logged in, with data on screen
+let SESSION = "starting";
+
+function sessionView() {
+  const card = (inside) =>
+    `<div class="login"><h1>RK Builders Cash Book</h1><div class="card">${inside}</div></div>`;
+  if (SESSION === "starting") return card(`<div class="empty">Loading…</div>`);
+  if (SESSION === "unreachable")
+    return card(
+      `<b>Can't reach the server</b><div class="mute">Check your internet connection. If it's working, the server may be switched off.</div><button class="btn" onclick="startSession()">Try again</button>`,
+    );
+  return card(
+    `<form onsubmit="event.preventDefault();logIn()"><label for="lphone">Phone number</label><input id="lphone" type="tel" autocomplete="username" required><label for="lpass">Password</label>${passwordInput("lpass", "current-password")}<div class="errmsg" id="lmsg" role="alert"></div><button class="btn" id="lbtn">Log in</button></form><div class="mute" style="margin-top:14px">Forgot your password? Ask the admin to set a new one.</div>`,
+  );
+}
+
+function show(state) {
+  SESSION = state;
+  render();
+}
+
+async function logIn() {
+  const button = $("lbtn");
+  if (button.disabled) return;
+  button.disabled = true;
+  $("lmsg").textContent = "";
+  try {
+    await Storage.login($("lphone").value, $("lpass").value);
+  } catch (e) {
+    button.disabled = false;
+    $("lmsg").textContent =
+      e?.status === 0
+        ? "Can't reach the server. Check your internet connection."
+        : e?.status === 403
+          ? "This account is deactivated. Ask the admin."
+          : e?.status === 429
+            ? "Too many tries. Wait a minute and try again."
+            : "Wrong phone number or password.";
+    return;
+  }
+  await startSession();
+}
+
+function logOut() {
+  Storage.logout();
+  closeSheet();
+  $("box").innerHTML = "";
+  Object.assign(V, { tab: "home", acc: null, party: null, mat: null });
+  Object.assign(S, Storage.snapshot(), { me: "", role: "", name: "" });
+  show("login");
+}
+
+// Checks the saved login, loads everything and opens the app.
+async function startSession() {
+  if (!Storage.isLoggedIn()) return show("login");
+  show("starting");
+  try {
+    await Storage.refreshLogin();
+    await Storage.load();
+  } catch (e) {
+    console.warn("Start failed", e);
+    if ([401, 403, 404].includes(e?.status)) return logOut();
+    return show("unreachable");
+  }
+  SESSION = "ready";
+  refresh();
+  Storage.subscribe(serverChanged).catch((e) =>
+    console.warn("Live updates unavailable", e),
+  );
+}
+
+// ---------------- keeping up to date ----------------
+
+let UPDATE_TIMER = null,
+  RELOAD_NEEDED = false,
+  OFFLINE = false;
+
+// Changes often arrive several at a time, so they are drawn together.
+function serverChanged(reload) {
+  RELOAD_NEEDED = RELOAD_NEEDED || !!reload;
+  clearTimeout(UPDATE_TIMER);
+  UPDATE_TIMER = setTimeout(() => {
+    if (RELOAD_NEEDED) reloadAll();
+    else drawUpdate();
+  }, 300);
+}
+async function reloadAll() {
+  if (SESSION !== "ready") return;
+  if (SAVING) return serverChanged(true);
+  RELOAD_NEEDED = false;
+  try {
+    await Storage.refreshLogin();
+    await Storage.load();
+    drawUpdate();
+  } catch (e) {
+    console.warn("Reload failed", e);
+    if ([401, 403, 404].includes(e?.status)) logOut();
+  }
+}
+// Redraws with new data, but not underneath someone who is typing or saving.
+function drawUpdate() {
+  if (SESSION !== "ready") return;
+  const typing =
+    $("app").contains(document.activeElement) &&
+    /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
+  if (typing || SAVING || MARKS_SAVING) return serverChanged();
+  refresh();
+}
+
+Storage.onSignedOut(() => {
+  if (SESSION !== "ready") return;
+  logOut();
+  toast("Please log in again.");
+});
+Storage.onOnlineChange((online) => {
+  OFFLINE = !online;
+  $("offline").hidden = online || SESSION !== "ready";
+});
+// Phones pause the app in the background, so catch up when it comes back.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) reloadAll();
+});
+window.addEventListener("online", reloadAll);
+setInterval(() => {
+  if (OFFLINE) reloadAll();
+}, 10000);
+
+startSession();

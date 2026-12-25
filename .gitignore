@@ -1,3 +1,5 @@
 *.json
 backups/
 .env
+server/pb_data/
+server/pocketbase.exe
