@@ -185,6 +185,11 @@ p {
   letter-spacing: 0.045em;
   display: block;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand > span:last-child {
+  min-width: 0;
 }
 .brand small {
   display: block;

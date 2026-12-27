@@ -6,10 +6,11 @@
 //   unreachable  no connection to the server at startup
 //   ready        logged in, with data on screen
 let SESSION = "starting";
+document.title = CONFIG.appName;
 
 function sessionView() {
   const card = (inside) =>
-    `<div class="auth-layout"><div class="auth-brand-panel"><div class="auth-brand"><span class="brand-mark">${rkIcon("Building2")}</span><strong>RK BUILDERS</strong></div><div class="auth-message"><h1>Manage your projects.<br>Know your numbers.</h1><p>Construction &amp; financial management</p></div><div class="auth-art" aria-hidden="true"><div></div><div></div><div></div><div></div></div></div><div class="login"><div class="auth-mobile-brand"><span class="brand-mark">${rkIcon("Building2")}</span> RK BUILDERS</div><h1>${SESSION === "login" ? "Welcome back" : "RK Builders Cashbook"}</h1><p class="mute">${SESSION === "login" ? "Sign in to your workspace." : ""}</p><div class="card">${inside}</div></div></div>`;
+    `<div class="auth-layout"><div class="auth-brand-panel"><div class="auth-brand"><span class="brand-mark">${rkIcon("Building2")}</span><strong>${esc(CONFIG.appName)}</strong></div><div class="auth-message"><h1>Manage your projects.<br>Know your numbers.</h1><p>Cash, projects and approvals for your firm</p></div><div class="auth-art" aria-hidden="true"><div></div><div></div><div></div><div></div></div></div><div class="login"><div class="auth-mobile-brand"><span class="brand-mark">${rkIcon("Building2")}</span> ${esc(CONFIG.appName)}</div><h1>${SESSION === "login" ? "Welcome back" : esc(CONFIG.appName)}</h1><p class="mute">${SESSION === "login" ? "Sign in to your workspace." : ""}</p><div class="card">${inside}</div></div></div>`;
   if (SESSION === "starting") return card(`<div class="empty">Loading…</div>`);
   if (SESSION === "unreachable")
     return card(
@@ -107,13 +108,14 @@ async function reloadAll() {
     if ([401, 403, 404].includes(e?.status)) logOut();
   }
 }
-// Redraws with new data, but not underneath someone who is typing or saving.
+// Redraws with new data, but not underneath someone who is typing, saving or using a menu.
 function drawUpdate() {
   if (SESSION !== "ready") return;
   const typing =
     $("app").contains(document.activeElement) &&
     /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
-  if (typing || SAVING || MARKS_SAVING) return serverChanged();
+  const menuOpen = document.querySelector(".tx-menu[open]");
+  if (typing || menuOpen || SAVING || MARKS_SAVING) return serverChanged();
   refresh();
 }
 

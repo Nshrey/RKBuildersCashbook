@@ -1,7 +1,7 @@
 {
   "name": "rk-builders-cashbook",
   "version": "1.0.0",
-  "description": "RK Builders Construction and Financial Management",
+  "description": "Cash book for firms with many projects",
   "private": true,
   "type": "commonjs",
   "directories": {

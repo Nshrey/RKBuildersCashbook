@@ -22,7 +22,7 @@ const Storage = (() => {
     "attendance",
     "materials",
     "stock_moves",
-    "settings",
+    "firms", // only their own
   ];
   // Copy of the server's records: collection name -> Map(id -> record).
   const cache = {};
@@ -117,9 +117,9 @@ const Storage = (() => {
       decidedAt: r.decided_at,
     }));
     const projects = all("projects");
-    const settings = all("settings")[0];
+    const firm = all("firms")[0];
     return {
-      bizName: settings?.business_name || "Cash Book",
+      bizName: firm?.name || "",
       accounts: projects
         .map((p) => ({
           id: p.id,
@@ -248,8 +248,12 @@ const Storage = (() => {
         "postgres_changes",
         { event: "*", schema: "public" },
         ({ eventType, table, new: record, old }) => {
-          if (eventType === "DELETE") drop(table, old.id);
-          else keep(table, record);
+          if (eventType === "DELETE") {
+            // Deletions are announced to everyone, by id only, so this can be another firm's.
+            const ours = cache[table].has(old.id);
+            drop(table, old.id);
+            if (!ours) return;
+          } else keep(table, record);
           onChange(table === "projects" || table === "users");
         },
       )
@@ -522,6 +526,8 @@ const Storage = (() => {
     await update("users", id, data);
   }
   const renameMe = (name) => update("users", me, { name });
+  const renameFirm = (name) =>
+    update("firms", cache.firms.keys().next().value, { name });
   // The server also ends this person's sessions on other phones.
   const changeMyPassword = (oldPassword, password) =>
     call(() => sb.auth.updateUser({ password, current_password: oldPassword }));
@@ -663,6 +669,7 @@ const Storage = (() => {
     addMember,
     updateMember,
     renameMe,
+    renameFirm,
     changeMyPassword,
     photoUrl,
     photoData,

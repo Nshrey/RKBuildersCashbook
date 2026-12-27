@@ -1,7 +1,8 @@
 // Adds team members, sets new passwords and changes phone numbers.
 //
 // Creating a login needs the project's secret key, which must never reach a browser, so
-// the app calls this function instead. Only an active admin may use it.
+// the app calls this function instead. Only an active admin may use it, and only for people
+// in their own firm.
 //
 // Body: { action: "add", id, name, phone, role, password }
 //       { action: "update", id, phone?, password? }
@@ -41,8 +42,9 @@ async function call(path: string, method: string, body: unknown, headers: Header
 const asServer = (path: string, method: string, body: unknown) =>
   call(path, method, body, { apikey: SECRET });
 
-const readPerson = async (id: string) =>
-  (await call(`/rest/v1/users?id=eq.${id}`, "GET", undefined, { apikey: SECRET }))[0];
+// With the admin's login the database only shows people in the admin's own firm.
+const readPerson = async (id: string, login: string) =>
+  (await call(`/rest/v1/users?id=eq.${id}`, "GET", undefined, { apikey: PUBLISHABLE, Authorization: login }))[0];
 
 // People log in with a phone number. Supabase logins need an email, so each number gets
 // one that can't receive mail (".invalid" is reserved for this).
@@ -58,7 +60,7 @@ function checkPassword(password: unknown) {
 }
 
 // deno-lint-ignore no-explicit-any
-async function add(admin: string, d: any) {
+async function add(admin: string, login: string, d: any) {
   checkPhone(d.phone);
   checkPassword(d.password);
   try {
@@ -70,7 +72,7 @@ async function add(admin: string, d: any) {
     });
   } catch (e) {
     // The app sends the same id again if it never got the answer to its first try.
-    const person = await readPerson(d.id);
+    const person = await readPerson(d.id, login);
     if (person) return person;
     if (e instanceof Refused && e.status === 422) {
       throw new Refused(400, "Someone already uses this phone number.");
@@ -88,10 +90,10 @@ async function add(admin: string, d: any) {
 }
 
 // deno-lint-ignore no-explicit-any
-async function update(admin: string, d: any) {
+async function update(admin: string, login: string, d: any) {
   if (d.phone !== undefined) checkPhone(d.phone);
   if (d.password !== undefined) checkPassword(d.password);
-  const person = await readPerson(d.id);
+  const person = await readPerson(d.id, login);
   if (!person) throw new Refused(404, "This person no longer exists.");
 
   const setPhone = (new_phone: string) =>
@@ -116,7 +118,8 @@ async function update(admin: string, d: any) {
   if (d.password !== undefined) {
     await asServer("/rest/v1/rpc/team_password_was_reset", "POST", { actor: admin, person: d.id });
   }
-  return await readPerson(d.id);
+  // Not read again: an admin who sets their own password here has just been logged out.
+  return { ...person, ...(newPhone ? { phone: d.phone } : {}) };
 }
 
 Deno.serve(async (req) => {
@@ -133,8 +136,8 @@ Deno.serve(async (req) => {
 
     const d = await req.json();
     if (!/^[0-9a-f-]{36}$/.test(String(d.id))) throw new Refused(400, "The request isn't valid.");
-    if (d.action === "add") return answer(200, await add(admin, d));
-    if (d.action === "update") return answer(200, await update(admin, d));
+    if (d.action === "add") return answer(200, await add(admin, login, d));
+    if (d.action === "update") return answer(200, await update(admin, login, d));
     throw new Refused(400, "The request isn't valid.");
   } catch (e) {
     if (e instanceof Refused) return answer(e.status, { message: e.message });

@@ -536,6 +536,18 @@ function nameSheet() {
     },
   );
 }
+function firmSheet() {
+  formSheet(
+    "Firm name",
+    `<div class="mute">Everyone in the firm sees this name in the menu and on reports.</div><label>Name</label><input id="f1" maxlength="120" value="${esc(S.bizName)}">`,
+    "Save firm name",
+    async () => {
+      const n = $("f1").value.trim();
+      if (!n) return $("f1").focus();
+      if (await onServer(() => Storage.renameFirm(n))) closeSheet();
+    },
+  );
+}
 function passwordSheet() {
   formSheet(
     "Change password",
@@ -1908,7 +1920,7 @@ function measCalc() {
 
 function settingsSheet() {
   openSheet(
-    `<h2 style="margin-top:0">Settings</h2><div class="card"><b>${esc(S.name)}</b><div class="mute">${RL[S.role]} · ${esc(S.bizName)}</div></div><label>Theme</label><div class="seg" style="display:flex"><button style="flex:1" class="${S.theme !== "dark" ? "on" : ""}" onclick="setTheme('light')">Day</button><button style="flex:1" class="${S.theme === "dark" ? "on" : ""}" onclick="setTheme('dark')">Night</button></div><div class="acts"><button class="btn ghost" onclick="nameSheet()">Change name</button><button class="btn ghost" onclick="passwordSheet()">Change password</button></div><div class="acts"><button class="btn bad" onclick="logOut()">Log out</button><button class="btn" onclick="closeSheet()">Done</button></div>`,
+    `<h2 style="margin-top:0">Settings</h2><div class="card"><b>${esc(S.name)}</b><div class="mute">${RL[S.role]} · ${esc(S.bizName)}</div></div><label>Theme</label><div class="seg" style="display:flex"><button style="flex:1" class="${S.theme !== "dark" ? "on" : ""}" onclick="setTheme('light')">Day</button><button style="flex:1" class="${S.theme === "dark" ? "on" : ""}" onclick="setTheme('dark')">Night</button></div><div class="acts"><button class="btn ghost" onclick="nameSheet()">Change your name</button><button class="btn ghost" onclick="passwordSheet()">Change password</button></div>${isOwner() ? `<div class="acts"><button class="btn ghost" onclick="firmSheet()">Change firm name</button></div>` : ""}<div class="acts"><button class="btn bad" onclick="logOut()">Log out</button><button class="btn" onclick="closeSheet()">Done</button></div>`,
     null,
   );
 }
@@ -2059,6 +2071,7 @@ function auditRow(x) {
     attendance: "Attendance",
     materials: "Material",
     stock_moves: "Stock movement",
+    firms: "Firm",
     settings: "Settings",
   };
   const DID = { create: "added", update: "changed", delete: "deleted" };
@@ -2166,7 +2179,7 @@ function render() {
         <div class="row header-left">
           <button class="icon-button mobile-menu" onclick="toggleNav()" aria-label="Open navigation" aria-expanded="false">${rkIcon("Menu")}</button>
           ${back && (detailed || ["calc","meas"].includes(t)) ? `<button class="icon-button" onclick="go('${back}')" aria-label="Back">${rkIcon("ArrowLeft")}</button>` : ""}
-          <div><div class="breadcrumb">${esc(S.bizName || "RK Builders")} <span>/</span> ${detailed ? esc(T[t]) : "Workspace"}</div><h1>${esc(ttl)}</h1></div>
+          <div><div class="breadcrumb">${esc(S.bizName)} <span>/</span> ${detailed ? esc(T[t]) : "Workspace"}</div><h1>${esc(ttl)}</h1></div>
         </div>
         <div class="header-actions">
           <button class="icon-button theme-button" onclick="toggleWorkspaceTheme()" aria-label="Switch colour theme" title="Switch colour theme">${rkIcon(S.theme === "dark" ? "Sun" : "Moon")}</button>
@@ -2200,7 +2213,7 @@ function sidebarView(t) {
   ];
   const active = ["calc","meas"].includes(t) ? "tools" : t;
   return `<button class="nav-scrim" onclick="toggleNav(false)" aria-label="Close navigation"></button><aside class="sidebar" aria-label="Main navigation">
-    <button class="brand" onclick="go('home')"><span class="brand-mark">${rkIcon("Building2")}</span><span><strong>RK BUILDERS</strong><small>Cashbook & site operations</small></span></button>
+    <button class="brand" onclick="go('home')"><span class="brand-mark">${rkIcon("Building2")}</span><span><strong title="${esc(S.bizName)}">${esc(S.bizName)}</strong><small>${esc(CONFIG.appName)}</small></span></button>
     <div class="sidebar-links">${groups.map(([label,items]) => `<div class="nav-group"><div class="nav-label">${label}</div>${items.map(([id,n,icon,count])=>navItem(id,n,icon,active,count)).join("")}</div>`).join("")}</div>
     <div class="sidebar-footer"><button class="nav-item" onclick="dataSheet()">${rkIcon("Download")}<span>Export data</span></button><button class="nav-item" onclick="settingsSheet()">${rkIcon("Settings")}<span>Settings</span></button><div class="sidebar-user"><span class="avatar">${esc(initials(S.name))}</span><div><strong>${esc(S.name || "Account")}</strong><small>${esc(RL[S.role] || "")}</small></div><button class="icon-button" onclick="logOut()" aria-label="Log out" title="Log out">${rkIcon("LogOut")}</button></div></div>
   </aside>`;

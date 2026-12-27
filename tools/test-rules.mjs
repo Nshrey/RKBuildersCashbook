@@ -72,25 +72,27 @@ async function must(promise) {
   return r.row || r.data;
 }
 
-const people = {};
 const run = String(Date.now()).slice(-7); // fresh phone numbers for every run
 const roles = ["admin", "accountant", "manager", "staff"];
 
-async function setUp() {
+// Makes a firm with one person for each role.
+async function setUpFirm(name, prefix) {
+  const people = { firm: (await must(add("firms", "server", { name }))).id };
   for (const [i, role] of roles.entries()) {
-    const id = uuid(), phone = "90" + run + i;
+    const id = uuid(), phone = prefix + run + i;
     await must(api("POST", "/auth/v1/admin/users", "server",
       { id, email: phone + "@cashbook.invalid", password: PASS, email_confirm: true }));
-    await must(add("users", "server", { id, phone, name: "Test " + role, role }));
+    await must(add("users", "server", { id, firm: people.firm, phone, name: "Test " + role, role }));
     const r = await login(phone);
-    check(`${role} can log in`, r.ok, r);
+    check(`${name}: ${role} can log in`, r.ok, r);
     people[role] = { id, phone, token: r.data.access_token };
   }
+  return people;
 }
 
 async function main() {
-  await setUp();
-  const { admin, accountant, manager, staff } = people;
+  const firm = await setUpFirm("Firm One", "90");
+  const { admin, accountant, manager, staff } = firm;
   const A = admin.token, AC = accountant.token, M = manager.token, ST = staff.token;
   const siteA = await must(add("projects", A, { name: "Site A", members: [staff.id, manager.id] }));
   const siteB = await must(add("projects", A, { name: "Site B" }));
@@ -102,7 +104,7 @@ async function main() {
 
   // ---- not logged in ----
   const tables = ["users", "projects", "parties", "sources", "materials", "workers", "transactions",
-    "change_requests", "bills", "attendance", "stock_moves", "settings", "audit_log"];
+    "change_requests", "bills", "attendance", "stock_moves", "firms", "audit_log"];
   const open = [];
   for (const t of tables) if ((await list(t, null)).ok) open.push(t);
   check("nothing can be read without a login", !open.length, { status: "", data: open });
@@ -327,8 +329,13 @@ async function main() {
   check("staff can't edit someone else", !r.ok, r);
   r = await change("users", manager.id, AC, { role: "admin" });
   check("an accountant can't change roles", !r.ok, r);
-  r = await change("settings", 1, ST, { business_name: "hacked" });
-  check("staff can't change settings", !r.ok, r);
+  r = await change("firms", firm.firm, ST, { name: "hacked" });
+  check("staff can't rename the firm", !r.ok, r);
+  r = await change("firms", firm.firm, A, { name: "Firm One Renamed" });
+  check("the admin can rename the firm", r.row?.name === "Firm One Renamed", r);
+  check("renaming it is logged", (await history(firm.firm)).at(-1).user === admin.id);
+  r = await change("firms", firm.firm, A, { active: true });
+  check("but can't switch a firm on or off", !r.ok, r);
   r = await add("users", A, { phone: "9111111111", name: "x", role: "staff" });
   check("people can't be added around the team function", !r.ok, r);
   r = await rpc("team_password_was_reset", A, { actor: admin.id, person: staff.id });
@@ -359,6 +366,8 @@ async function main() {
   r = await team(A, { action: "update", id: newId, phone: staff.phone });
   check("it can't be changed to a number in use", !r.ok && (await login("94" + run + "0")).ok, r);
 
+  await twoFirms(firm, siteA, tables);
+
   // ---- ending access ----
   const own = await api("PUT", "/auth/v1/user", ST, { password: "brand-new-pass" });
   check("changing your own password needs the current one", !own.ok, own);
@@ -374,6 +383,125 @@ async function main() {
   check("a deactivated person sees nothing at all", !seen.length, { status: "", data: seen });
   r = await add("transactions", fresh.data.access_token, entry(staff));
   check("and can't add anything", !r.ok, r);
+}
+
+// ---- firms can't reach each other ----
+async function twoFirms(one, siteOne, tables) {
+  const two = await setUpFirm("Firm Two", "80");
+  const A1 = one.admin.token, A2 = two.admin.token;
+  const day = "2026-12-25";
+  let r;
+
+  // One of everything in firm two.
+  const project = await must(add("projects", A2, { name: "Two's site", members: [two.staff.id, two.manager.id] }));
+  check("a new record gets the firm of the person who made it", project.firm === two.firm);
+  const party = await must(add("parties", A2, { name: "Two's vendor", type: "Supplier" }));
+  const source = await must(add("sources", A2, { name: "Two's bank" }));
+  const material = await must(add("materials", A2, { name: "Two's sand", unit: "bags" }));
+  const worker = await must(add("workers", A2, { name: "Two's worker", daily_wage_paise: 100, project: project.id }));
+  const entryOf = (who, extra) => ({ project: project.id, type: "out", amount_paise: 100, date: day, status: "pending", created_by: who.id, ...extra });
+  const photo = `${two.staff.id}/${uuid()}.jpg`, unused = `${two.staff.id}/${uuid()}.jpg`;
+  const jpeg = new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" });
+  for (const p of [photo, unused]) await must(api("POST", "/storage/v1/object/bills/" + p, two.staff.token, jpeg));
+  const entry = await must(add("transactions", two.staff.token, entryOf(two.staff, { bill_photo: photo, party: party.id, source: source.id })));
+  const request = await must(add("change_requests", two.staff.token, { transaction: entry.id, action: "delete", requested_by: two.staff.id, status: "pending" }));
+  const bill = await must(add("bills", A2, { party: party.id, project: project.id, amount_paise: 5, date: day, created_by: two.admin.id }));
+  const mark = await must(add("attendance", A2, { worker: worker.id, date: day, mark: "P", marked_by: two.admin.id }));
+  const move = await must(add("stock_moves", A2, { material: material.id, kind: "in", qty: 5, date: day, created_by: two.admin.id }));
+
+  // Reading: the lists hold only the reader's own firm, for every table and role.
+  const mixed = [], empty = [];
+  for (const t of tables) {
+    for (const [people, role] of roles.flatMap((x) => [[one, x], [two, x]])) {
+      const rows = (await list(t, people[role].token)).data;
+      if (rows.some((x) => (t === "firms" ? x.id : x.firm) !== people.firm)) mixed.push(`${t} ${role}`);
+      if (people === two && role === "admin" && !rows.length) empty.push(t);
+    }
+  }
+  check("nobody sees any record of the other firm", !mixed.length, { status: "", data: mixed });
+  check("its own admin sees all of them", !empty.length, { status: "", data: empty });
+
+  // Changing and deleting, by the other firm's admin, who knows the ids.
+  const records = { projects: [project, { name: "x" }], parties: [party, { name: "x" }], sources: [source, { name: "x" }],
+    materials: [material, { name: "x" }], workers: [worker, { name: "x" }], transactions: [entry, { status: "approved" }],
+    change_requests: [request, { status: "approved" }], bills: [bill, { note: "x" }], attendance: [mark, { mark: "A", marked_by: one.admin.id }],
+    stock_moves: [move, { note: "x" }], users: [two.staff, { name: "x", active: false }], firms: [{ id: two.firm }, { name: "x" }] };
+  const reached = [];
+  for (const [t, [row, values]] of Object.entries(records)) {
+    if ((await change(t, row.id, A1, values)).ok) reached.push("change " + t);
+    if ((await remove(t, row.id, A1)).ok) reached.push("delete " + t);
+    if (!(await get(t, row.id))) reached.push("gone " + t);
+  }
+  check("not even an admin can change or delete them", !reached.length, { status: "", data: reached });
+
+  // Putting records into the other firm, or moving them there.
+  r = await add("parties", A1, { name: "x", type: "Other", firm: two.firm });
+  check("nothing can be added to another firm", !r.ok, r);
+  const own = await must(add("parties", A1, { name: "Mine", type: "Other" }));
+  r = await change("parties", own.id, A1, { firm: two.firm });
+  check("nothing can be moved to another firm", (await get("parties", own.id)).firm === one.firm, r);
+  await change("users", one.admin.id, A1, { firm: two.firm });
+  check("an admin can't move themselves to another firm", (await get("users", one.admin.id)).firm === one.firm);
+
+  // Pointing to the other firm's records.
+  const mine = (extra) => ({ ...entryOf(one.admin), project: siteOne.id, status: "approved", ...extra });
+  for (const [name, extra] of [["project", { project: project.id }], ["vendor", { party: party.id }], ["source", { source: source.id }]]) {
+    r = await add("transactions", A1, mine(extra));
+    check(`an entry can't use another firm's ${name}`, !r.ok, r);
+  }
+  r = await add("transactions", "server", { ...mine({ party: party.id }), firm: one.firm });
+  check("not even when the server saves it", !r.ok, r);
+  r = await add("stock_moves", A1, { material: material.id, kind: "in", qty: 1, date: day, created_by: one.admin.id });
+  check("stock can't be added to another firm's material", !r.ok, r);
+  r = await add("attendance", A1, { worker: worker.id, date: "2026-12-26", mark: "P", marked_by: one.admin.id });
+  check("another firm's worker can't be marked", !r.ok, r);
+  r = await add("projects", A1, { name: "x", members: [two.staff.id] });
+  check("someone from another firm can't be put on a new project", !r.ok, r);
+  r = await rpc("change_project_members", A1, { project_id: siteOne.id, add_ids: [two.staff.id], remove_ids: [] });
+  check("or on an existing one", !r.ok && !(await get("projects", siteOne.id)).members.includes(two.staff.id), r);
+  r = await rpc("change_project_members", A1, { project_id: project.id, add_ids: [], remove_ids: [two.staff.id] });
+  check("another firm's project team can't be changed", (await get("projects", project.id)).members.includes(two.staff.id), r);
+  const ownEntry = await must(add("transactions", one.staff.token, { ...mine(), created_by: one.staff.id, status: "pending" }));
+  for (const [name, proposed] of [["project", { project: project.id }], ["vendor", { party: party.id }]]) {
+    r = await add("change_requests", one.staff.token, { transaction: ownEntry.id, action: "edit", proposed, requested_by: one.staff.id, status: "pending" });
+    check(`a change request can't ask for another firm's ${name}`, !r.ok, r);
+  }
+  r = await add("change_requests", A1, { transaction: entry.id, action: "delete", requested_by: one.admin.id, status: "pending" });
+  check("or be about another firm's entry", !r.ok, r);
+
+  // Photos.
+  const sign = (p, who) => api("POST", "/storage/v1/object/sign/bills/" + p, who, { expiresIn: 60 });
+  check("another firm's bill photo can't be opened", !(await sign(photo, A1)).ok && (await sign(photo, A2)).ok);
+  check("nor can one that isn't used yet", !(await sign(unused, A1)).ok);
+  await api("DELETE", "/storage/v1/object/bills/" + unused, A1);
+  check("or be deleted", (await sign(unused, "server")).ok);
+  await api("DELETE", "/storage/v1/object/bills/" + unused, A2);
+  check("their own admin can clean it up", !(await sign(unused, "server")).ok);
+
+  // The "team" function has the secret key, so it has to check the firm itself.
+  r = await team(A1, { action: "update", id: two.staff.id, password: "taken-over-1" });
+  check("an admin can't set a password in another firm", !r.ok && (await login(two.staff.phone)).ok && !(await login(two.staff.phone, "taken-over-1")).ok, r);
+  r = await team(A1, { action: "update", id: two.staff.id, phone: "95" + run + "0" });
+  check("or change a phone number there", !r.ok && (await get("users", two.staff.id)).phone === two.staff.phone, r);
+  r = await team(A1, { action: "add", id: two.staff.id, name: "x", phone: "96" + run + "0", role: "admin", password: PASS });
+  check("or take over someone's id", !r.ok && !JSON.stringify(r.data).includes(two.staff.phone), r);
+  r = await team(A1, { action: "add", id: uuid(), name: "Mine", phone: "97" + run + "0", role: "staff", password: PASS });
+  check("new people join the firm of the admin who adds them", r.data?.firm === one.firm, r);
+  for (const [name, args] of [["team_password_was_reset", {}], ["team_set_phone", { new_phone: "9600000000" }]]) {
+    r = await rpc(name, "server", { actor: one.admin.id, person: two.staff.id, ...args });
+    check(`the database refuses it too (${name})`, !r.ok, r);
+  }
+
+  // Switching a firm off.
+  await must(change("firms", two.firm, "server", { active: false }));
+  const seen = [];
+  for (const t of tables) if ((await list(t, A2)).data?.length) seen.push(t);
+  check("when a firm is switched off, its people see nothing", !seen.length, { status: "", data: seen });
+  r = await team(A2, { action: "add", id: uuid(), name: "x", phone: "98" + run + "0", role: "staff", password: PASS });
+  check("and can't add people", !r.ok, r);
+  check("the other firm carries on", (await list("projects", A1)).data.length > 0);
+  await must(change("firms", two.firm, "server", { active: true }));
+  check("switching it back on brings everything back", (await list("transactions", A2)).data.length === 1);
 }
 
 try {
