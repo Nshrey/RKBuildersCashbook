@@ -746,7 +746,7 @@ function downloadImportTemplate() {
 
 function dataSheet() {
   openSheet(
-    `<h2 style="margin-top:0">Export to Excel</h2><button class="btn" style="width:100%" onclick="dl('xls')">Download Excel file (.xls)</button><button class="btn ghost" style="width:100%;margin-top:8px" onclick="dl('csv')">Download CSV</button><div class="mute" id="dlmsg" style="margin-top:8px">Includes every entry you can see. Backups are now made on the server.</div><div class="acts"><button class="btn ghost" onclick="closeSheet()">Close</button></div>`,
+    `<h2 style="margin-top:0">Export to Excel</h2><button class="btn" style="width:100%" onclick="dl('xls')">Download Excel file (.xls)</button><button class="btn ghost" style="width:100%;margin-top:8px" onclick="dl('csv')">Download CSV</button><div class="mute" id="dlmsg" style="margin-top:8px">Includes every entry you can see.</div><div class="acts"><button class="btn ghost" onclick="closeSheet()">Close</button></div>`,
     null,
   );
 }

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // Settings for the local test copy and, with `supabase config push`, for the live project.
+  // Anything not listed here keeps its Supabase default.
+  "project_id": "rk-cashbook",
+
+  "api": {
+    // Tables are only reachable where a migration grants it.
+    "auto_expose_new_tables": false
+  },
+
+  "auth": {
+    // Only the admin adds people, through the "team" function.
+    "enable_signup": false,
+    "minimum_password_length": 8,
+    "email": {
+      "enable_confirmations": false,
+      // So a phone left unlocked isn't enough to take over someone's login.
+      "require_current_password": true
+    }
+  },
+
+  "functions": {
+    "team": {
+      // The function checks the login itself.
+      "verify_jwt": false
+    }
+  }
+}
