@@ -124,11 +124,14 @@ const srcName = (id) => (S.sources.find((s) => s.id === id) || {}).name;
 const kindLabel = { site: "Site", person: "Other" };
 
 function openSheet(html, onSave) {
+  window.RKUI?.disposeSheet();
   $("box").innerHTML = html;
   $("sheet").hidden = false;
   S._cb = onSave;
+  window.RKUI?.enhanceSheet();
 }
 function closeSheet() {
+  window.RKUI?.disposeSheet();
   $("sheet").hidden = true;
   $("sheet").classList.remove("full");
 }
@@ -486,7 +489,7 @@ async function doSave(cont) {
     date: $("f5").value || today(),
     time: $("f6").value,
     photo: E.photo,
-    mode: $("f8").value || "Cash",
+    mode: $("paycash")?.classList.contains("cash-active") ? "Cash" : ($("f8").value || "Cash"),
     party: $("f9").value,
   };
   const t = E.t;
@@ -1579,7 +1582,11 @@ function setFilterValue(k, v) {
 }
 function drawList() {
   const l = $("lst");
-  if (l) l.innerHTML = listHtml(V.tab === "acc" ? V.acc : null);
+  if (l) {
+    window.RKUI?.disposeTable();
+    l.innerHTML = listHtml(V.tab === "acc" ? V.acc : null);
+    window.RKUI?.enhanceTable();
+  }
 }
 function listBlock(acc) {
   const periodPicker =
@@ -1621,7 +1628,7 @@ function listHtml(acc) {
         `<div class="day-heading">${day === "Undated" ? "Undated" : fmtD(day)}</div>${grouped[day].map((t) => txRow(t, !acc)).join("")}`,
     )
     .join("");
-  return `<div class="card sum" style="padding:10px">${three(i, o, i - o).replace('class="three"', 'class="three" style="margin:0;padding:0;border:0"')}</div><div class="card tx-groups">${l.length ? rows : '<div class="empty">No entries found for this period.</div>'}</div>`;
+  return `<div class="card sum ledger-summary" style="padding:10px"><div class="ledger-summary-caption">Approved totals for matching entries</div><div id="ledger-totals">${three(i, o, i - o).replace('class="three"', 'class="three" style="margin:0;padding:0;border:0"')}</div></div><div class="ledger-shell"><div id="rk-ledger" class="ledger-table" hidden></div><div class="card tx-groups">${l.length ? rows : '<div class="empty">No entries found for this period.</div>'}</div></div>`;
 }
 
 let reportRange = "month";
@@ -1672,7 +1679,7 @@ function reportView() {
   const max = Math.max(1, ...Object.values(cats));
   return `<div class="card"><div class="row"><div><b>Financial overview</b><div class="mute">Approved entries only · ${l.length} transactions</div></div><select style="width:auto;min-width:110px" onchange="reportRange=this.value;render()"><option value="week" ${reportRange === "week" ? "selected" : ""}>This week</option><option value="month" ${reportRange === "month" ? "selected" : ""}>This month</option><option value="year" ${reportRange === "year" ? "selected" : ""}>This year</option><option value="all" ${reportRange === "all" ? "selected" : ""}>All time</option></select></div></div>
   <div class="report-grid"><div class="kpi"><span>Money in</span><b class="in">${money(inc)}</b></div><div class="kpi"><span>Money out</span><b class="out">${money(out)}</b></div><div class="kpi"><span>Net cash flow</span><b>${money(inc - out)}</b></div><div class="kpi"><span>Transactions</span><b>${l.length}</b></div></div>
-  <h2>Project performance</h2>${projects.length ? projects.map((p) => `<div class="card"><div class="row"><b>${esc(p.name)}</b><b>${money(p.balance)}</b></div><div class="row mute"><span class="in">${money(p.in)} in</span><span class="out">${money(p.out)} out</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, Math.min(100, (p.out / Math.max(1, ...projects.map((x) => x.out))) * 100))}%"></div></div></div>`).join("") : '<div class="empty">No approved transactions in this period.</div>'}
+  <div class="analytics-grid report-charts"><section class="panel"><div class="panel-heading"><div><h2>Project cash flow</h2><p class="mute">Income and expenditure for selected period</p></div><div class="chart-legend"><span><i class="legend-in"></i> Cash in</span><span><i class="legend-out"></i> Cash out</span></div></div><div id="rk-project-chart" class="chart-host" aria-label="Project income and expenditure chart"></div></section><section class="panel"><div class="panel-heading"><div><h2>Expense distribution</h2><p class="mute">By recorded category</p></div></div><div id="rk-report-expense" class="chart-host" aria-label="Expense category chart"></div></section></div><h2>Project performance</h2>${projects.length ? projects.map((p) => `<div class="card"><div class="row"><b>${esc(p.name)}</b><b>${money(p.balance)}</b></div><div class="row mute"><span class="in">${money(p.in)} in</span><span class="out">${money(p.out)} out</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.max(0, Math.min(100, (p.out / Math.max(1, ...projects.map((x) => x.out))) * 100))}%"></div></div></div>`).join("") : '<div class="empty">No approved transactions in this period.</div>'}
   <h2>Expense categories</h2>${
     Object.keys(cats).length
       ? Object.entries(cats)
@@ -2079,20 +2086,23 @@ function auditRow(x) {
 }
 
 function render() {
+  window.RKUI?.disposeView();
   document.documentElement.setAttribute(
     "data-theme",
     S.theme === "dark" ? "dark" : "light",
   );
   // Data is only ever drawn while someone is logged in.
   if (SESSION !== "ready") {
+    $("app").className = "auth-app";
     $("app").innerHTML = sessionView();
+    window.RKUI?.enhanceView();
     return;
   }
   const t = V.tab;
   if (t === "acc" && V.acc && !S.accounts.find((a) => a.id === V.acc))
     V.acc = null;
   const T = {
-    home: "Cash Book",
+    home: "Overview",
     projectdash: "Project dashboard",
     acc: "Projects",
     src: "Sources",
@@ -2113,7 +2123,7 @@ function render() {
     acc: () => (V.acc ? accView() : accList()),
     src: srcView,
     req: reqView,
-    hist: () => listBlock(null),
+    hist: () => `<div class="section-toolbar"><div><h2>Transaction ledger</h2><p class="mute">Search, filter and review your accessible entries.</p></div><button class="btn" onclick="chooseEntryProject()">${rkIcon("Plus")} New entry</button></div>${listBlock(null)}`,
     reports: reportView,
     tools: toolsView,
     calc: calcView,
@@ -2141,10 +2151,82 @@ function render() {
       : t === "party" && V.party && S.parties.find((p) => p.id === V.party)
         ? S.parties.find((p) => p.id === V.party).name
         : T[t];
-  $("app").innerHTML =
-    `<header>${back ? `<button class="link" style="font-size:26px" onclick="go('${back}')" aria-label="Back">←</button>` : ""}<h1>${esc(ttl)}</h1><span style="flex:1"></span>${isOwner() ? `<button class="chip" onclick="auditSheet()">Activity</button>` : ""}<button class="chip" onclick="settingsSheet()">${RL[S.role]} ⚙</button></header>${M[t]()}`;
+  const detailed = (t === "acc" && V.acc) || (t === "party" && V.party) || (t === "mat" && V.mat);
+  $("app").className = "workspace";
+  $("app").innerHTML = `${sidebarView(t)}
+    <main class="main-area">
+      <header class="workspace-header">
+        <div class="row header-left">
+          <button class="icon-button mobile-menu" onclick="toggleNav()" aria-label="Open navigation" aria-expanded="false">${rkIcon("Menu")}</button>
+          ${back && (detailed || ["calc","meas"].includes(t)) ? `<button class="icon-button" onclick="go('${back}')" aria-label="Back">${rkIcon("ArrowLeft")}</button>` : ""}
+          <div><div class="breadcrumb">${esc(S.bizName || "RK Builders")} <span>/</span> ${detailed ? esc(T[t]) : "Workspace"}</div><h1>${esc(ttl)}</h1></div>
+        </div>
+        <div class="header-actions">
+          <button class="icon-button theme-button" onclick="toggleWorkspaceTheme()" aria-label="Switch colour theme" title="Switch colour theme">${rkIcon(S.theme === "dark" ? "Sun" : "Moon")}</button>
+          ${isOwner() ? `<button class="icon-button" onclick="auditSheet()" title="Activity" aria-label="Activity history">${rkIcon("History")}</button>` : ""}
+          <button class="profile-button" onclick="settingsSheet()" aria-label="Account settings"><span class="avatar">${esc(initials(S.name))}</span><span class="profile-text"><b>${esc(S.name || RL[S.role] || "Account")}</b><small>${esc(RL[S.role] || "")}</small></span>${rkIcon("ChevronDown")}</button>
+        </div>
+      </header>
+      <div class="page-view" data-view="${t}" data-detail="${Boolean(detailed)}">${M[t]()}</div>
+    </main>${mobileNav(t)}`;
   if (t === "meas") measInit();
+  window.RKUI?.enhanceView();
 }
+
+function rkIcon(name) {
+  return `<span class="rk-icon" data-rk-icon="${name}" aria-hidden="true"></span>`;
+}
+function initials(name) { return String(name || "RK").trim().split(/\s+/).slice(0,2).map(x => x[0] || "").join("").toUpperCase(); }
+function visiblePending() {
+  const ids = new Set(acctsM().map(a => a.id));
+  return S.tx.filter(t => ids.has(t.acc) && t.status === "pending").length +
+    S.reqs.filter(r => S.tx.some(t => t.id === r.tx && ids.has(t.acc))).length;
+}
+function navItem(tab, label, icon, active, count = 0) {
+  return `<button class="nav-item ${active === tab ? "active" : ""}" onclick="go('${tab}')" ${active === tab ? 'aria-current="page"' : ""}>${rkIcon(icon)}<span>${label}</span>${count ? `<span class="nav-count">${count}</span>` : ""}</button>`;
+}
+function sidebarView(t) {
+  const groups = [
+    ["Workspace", [["home","Overview","LayoutDashboard"],["projectdash","Project dashboard","ChartColumn"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck",visiblePending()]]],
+    ["Site operations", [["party","Vendors","Handshake"],["lab","Labour","HardHat"],["mat","Materials","Package"],["team","Team","Users"]]],
+    ["Finance & tools", [["src","Sources","Wallet"],["reports","Reports","ChartNoAxesCombined"],["tools","Tools","Calculator"]]]
+  ];
+  const active = ["calc","meas"].includes(t) ? "tools" : t;
+  return `<button class="nav-scrim" onclick="toggleNav(false)" aria-label="Close navigation"></button><aside class="sidebar" aria-label="Main navigation">
+    <button class="brand" onclick="go('home')"><span class="brand-mark">${rkIcon("Building2")}</span><span><strong>RK BUILDERS</strong><small>Cashbook & site operations</small></span></button>
+    <div class="sidebar-links">${groups.map(([label,items]) => `<div class="nav-group"><div class="nav-label">${label}</div>${items.map(([id,n,icon,count])=>navItem(id,n,icon,active,count)).join("")}</div>`).join("")}</div>
+    <div class="sidebar-footer"><button class="nav-item" onclick="dataSheet()">${rkIcon("Download")}<span>Export data</span></button><button class="nav-item" onclick="settingsSheet()">${rkIcon("Settings")}<span>Settings</span></button><div class="sidebar-user"><span class="avatar">${esc(initials(S.name))}</span><div><strong>${esc(S.name || "Account")}</strong><small>${esc(RL[S.role] || "")}</small></div><button class="icon-button" onclick="logOut()" aria-label="Log out" title="Log out">${rkIcon("LogOut")}</button></div></div>
+  </aside>`;
+}
+function mobileNav(t) {
+  return `<div class="mobile-tabs" aria-label="Quick navigation">${[["home","Overview","LayoutDashboard"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck"]].map(([id,l,i])=>navItem(id,l,i,t)).join("")}<button class="nav-item" onclick="toggleNav()" aria-label="More navigation">${rkIcon("Menu")}<span>More</span></button></div>`;
+}
+function toggleNav(force) {
+  const app = $("app");
+  const open = typeof force === "boolean" ? force : !app.classList.contains("nav-open");
+  app.classList.toggle("nav-open",open);
+  app.querySelector(".mobile-menu")?.setAttribute("aria-expanded",String(open));
+}
+function toggleWorkspaceTheme() {
+  S.theme = S.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("cashbook-theme",S.theme);
+  render();
+}
+function navigateProject(id) {
+  if (!canAccessProject(id)) return toast("You are not assigned to this project.");
+  V.tab = "acc"; V.acc = id; V.party = null; V.mat = null;
+  pushRoute(); render(); window.scrollTo(0,0);
+}
+function chooseEntryProject() {
+  const projects = acctsM();
+  if (!projects.length) return toast("Create or get access to a project first.");
+  if (projects.length === 1) { navigateProject(projects[0].id); return editTx(); }
+  formSheet("New cash entry", `<label for="entryProject">Select project</label><select id="entryProject">${projects.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select>`, "Continue", () => { const id = $("entryProject").value; closeSheet(); navigateProject(id); editTx(); });
+}
+function metricCard(label,value,icon,tone="",note="") {
+  return `<div class="metric-card ${tone}"><div class="metric-top"><span>${label}</span><span class="metric-icon">${rkIcon(icon)}</span></div><strong>${value}</strong>${note ? `<small>${note}</small>` : ""}</div>`;
+}
+
 function projectDashboardView() {
   const projects = acctsM().map((a) => {
     const tx = S.tx.filter((t) => t.acc === a.id && t.status !== "pending");
@@ -2185,10 +2267,9 @@ function projectDashboardView() {
   );
   return `<div class="report-grid"><div class="kpi"><span>Projects</span><b>${projects.length}</b></div><div class="kpi"><span>Total Cash In</span><b class="in">${money(totals.inc)}</b></div><div class="kpi"><span>Total Cash Out</span><b class="out">${money(totals.out)}</b></div><div class="kpi"><span>Vendor outstanding*</span><b>${money(totals.outstanding)}</b></div></div>
   <div class="card sum"><div class="mute">Net project cash balance</div><div class="big">${money(totals.balance)}</div><div class="mute">Approved transactions only</div></div>
-  <h2>Project-wise summary</h2>
-  ${projects.length ? projects.map((p) => `<div class="card"><div class="row"><b>${esc(p.name)}</b><b>${money(p.balance)}</b></div><div class="row mute"><span class="in">${money(p.inc)} In</span><span class="out">${money(p.out)} Out</span></div><div class="row mute"><span>${p.count} approved entries</span><span>Vendor due ${money(p.outstanding)}</span></div><div class="acts"><button class="btn ghost" onclick="V.acc='${p.id}';go('acc')">Open project</button></div></div>`).join("") : '<div class="empty">No projects available yet.</div>'}
-  <div class="mute" style="margin:10px 2px">*Vendor outstanding is calculated from recorded vendor bills less recorded payments. It is a simple ledger estimate, not a verified supplier statement.</div>
-  <button class="btn" style="width:100%" onclick="go('reports')">Open reports</button>`;
+  <div class="section-toolbar"><div><h2>Project-wise summary</h2><p class="mute">Approved cash flow and estimated vendor balances</p></div><button class="btn ghost" onclick="go('reports')">Open reports</button></div>
+  <div class="project-summary-grid">${projects.length ? projects.map((p) => `<div class="card"><div class="row"><b>${esc(p.name)}</b><b>${money(p.balance)}</b></div><div class="row mute"><span class="in">${money(p.inc)} In</span><span class="out">${money(p.out)} Out</span></div><div class="row mute"><span>${p.count} approved entries</span><span>Vendor due ${money(p.outstanding)}</span></div><div class="acts"><button class="btn ghost" onclick="navigateProject('${p.id}')">Open project</button></div></div>`).join("") : '<div class="empty">No projects available yet.</div>'}</div>
+  <div class="mute" style="margin:10px 2px">*Vendor outstanding is calculated from recorded vendor bills less recorded payments. It is a simple ledger estimate, not a verified supplier statement.</div>`;
 }
 function appIcon(key) {
   const paths = {
@@ -2247,46 +2328,38 @@ function appIcon(key) {
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[k] || paths.reports}</svg>`;
 }
 function homeView() {
-  const ids = acctsM().map((a) => a.id),
-    l = S.tx.filter((t) => ids.includes(t.acc) && t.status !== "pending"),
-    i = sumT(l, "in"),
-    o = sumT(l, "out");
-  const tile = (ic, lb, act, b) =>
-    `<button class="tile" onclick="${act}"><span class="ti">${appIcon(ic)}</span><span>${lb}</span>${b ? `<span class="badge tb">${b}</span>` : ""}</button>`;
-  return (
-    `<div class="card sum"><div class="mute">${esc(S.bizName)} balance</div><div class="big">${money(i - o)}</div>${three(i, o)}</div><div class="card"><div class="row"><b>Quick snapshot</b><button class="link" onclick="go('reports')">View reports →</button></div><div class="mute">${acctsM().length} projects · ${l.length} approved entries</div></div><div class="grid">` +
-    tile("📊", "Project dashboard", "go('projectdash')") +
-    tile("🏢", "Projects", "go('acc')") +
-    tile("🧾", "Payments", "go('hist')") +
-    tile("📈", "Reports", "go('reports')") +
-    tile("🤝", "Vendors", "go('party')") +
-    tile("👷", "Labour", "go('lab')") +
-    tile("✅", "Approvals", "go('req')", S.reqs.length + pendT().length) +
-    tile("💼", "Sources", "go('src')") +
-    tile("📦", "Materials", "go('mat')") +
-    tile("👥", "Team", "go('team')") +
-    tile("🧮", "Tools", "go('tools')") +
-    tile("📊", "Export to Excel", "dataSheet()") +
-    tile("⚙️", "Settings", "settingsSheet()") +
-    `</div>`
-  );
+  const projects = acctsM();
+  const ids = new Set(projects.map(a=>a.id));
+  const all = S.tx.filter(t=>ids.has(t.acc));
+  const rows = all.filter(t=>t.status !== "pending");
+  const i = sumT(rows,"in"), o = sumT(rows,"out");
+  const recent = [...all].sort((a,b)=>(dateKey(b.date)+(b.time||"")).localeCompare(dateKey(a.date)+(a.time||""))).slice(0,6);
+  const pending = visiblePending();
+  const projectList = projects.map(a=> {
+    const l = rows.filter(t=>t.acc===a.id), inc=sumT(l,"in"), out=sumT(l,"out");
+    return {a,inc,out,count:l.length};
+  }).sort((a,b)=>b.out-a.out);
+  const date = new Date().toLocaleDateString("en-IN",{day:"numeric",month:"long",year:"numeric"});
+  return `<div class="dashboard-intro"><div><h2>Financial overview</h2><p class="mute">${esc(date)} · Approved entries across your projects</p></div><div class="intro-actions"><button class="btn ghost" onclick="dataSheet()">${rkIcon("Download")} Export</button><button class="btn" onclick="chooseEntryProject()">${rkIcon("Plus")} New entry</button></div></div>
+    <div class="metrics-grid">${metricCard("Net cash balance",money(i-o),"Wallet","balance","All-time approved balance")}${metricCard("Cash in",money(i),"ArrowDownLeft","positive","Approved receipts")}${metricCard("Cash out",money(o),"ArrowUpRight","negative","Approved payments")}${metricCard("Pending approvals",String(pending),"ClipboardCheck","attention",pending ? "Awaiting review" : "No pending items")}</div>
+    <div class="analytics-grid">
+      <section class="panel"><div class="panel-heading"><div><h2>Cash flow</h2><p class="mute">Approved entries · Last 6 months</p></div><div class="chart-legend"><span><i class="legend-in"></i> Cash in</span><span><i class="legend-out"></i> Cash out</span></div></div><div class="chart-host" id="rk-cash-chart" aria-label="Monthly cash in and cash out chart"></div></section>
+      <section class="panel"><div class="panel-heading"><div><h2>Expense breakdown</h2><p class="mute">All-time approved expenses</p></div></div><div class="chart-host" id="rk-expense-chart" aria-label="Expense breakdown by category"></div></section>
+    </div>
+    <div class="dashboard-lower"><section class="panel"><div class="panel-heading"><div><h2>Recent payments</h2><p class="mute">Latest accessible entries</p></div><button class="link" onclick="go('hist')">View all ${rkIcon("ArrowRight")}</button></div>
+    <div class="recent-list">${recent.length ? recent.map(t=>`<button class="recent-row" onclick="navigateProject('${t.acc}')"><span class="recent-icon ${t.type==='in'?'positive':'negative'}">${rkIcon(t.type==="in"?"ArrowDownLeft":"ArrowUpRight")}</span><span class="recent-description"><b>${esc(t.note || t.cat || (t.type === "in" ? "Cash in":"Cash out"))}</b><small>${esc(projects.find(a=>a.id===t.acc)?.name || "")} · ${esc(dateKey(t.date)?fmtD(dateKey(t.date)):"Undated")}${t.status==="pending"?" · Pending":""}</small></span><strong class="${t.type}">${t.type==="in"?"+":"−"}${money(t.amt)}</strong></button>`).join("") : '<div class="empty">No payments recorded yet.</div>'}</div></section>
+    <section class="panel"><div class="panel-heading"><div><h2>Projects</h2><p class="mute">${projects.length} accessible projects</p></div><button class="link" onclick="go('acc')">View all ${rkIcon("ArrowRight")}</button></div>
+    <div class="project-preview">${projectList.length ? projectList.slice(0,5).map(({a,inc,out,count})=>`<button class="project-preview-row" onclick="navigateProject('${a.id}')"><div class="row"><span class="project-name">${rkIcon("Building2")}<b>${esc(a.name)}</b></span><strong>${money(inc-out)}</strong></div><div class="row mute"><span>${count} approved entries</span><span>${money(out)} spent</span></div><div class="cash-mix" title="Cash in and cash out proportions"><i style="width:${inc+out?inc/(inc+out)*100:0}%"></i><i style="width:${inc+out?out/(inc+out)*100:0}%"></i></div></button>`).join("") : '<div class="empty">No projects available.</div>'}</div></section></div>
+    <section class="panel quick-panel"><div class="panel-heading"><h2>Site operations</h2></div><div class="quick-grid">${[["party","Vendors","Handshake"],["lab","Labour attendance","HardHat"],["mat","Material stock","Package"],["req","Approvals","ClipboardCheck"],["reports","Financial reports","ChartNoAxesCombined"]].map(([id,label,icon])=>`<button onclick="go('${id}')">${rkIcon(icon)}<span>${label}</span>${rkIcon("ChevronRight")}</button>`).join("")}</div></section>`;
 }
 function accList() {
   const L = acctsM();
-  let h = L.length
-    ? ""
-    : `<div class="empty">${canManage() ? "No projects yet." : "You aren't assigned to a project yet. Ask the admin to add you."}</div>`;
-  L.forEach((a) => {
-    const l = S.tx.filter((t) => t.acc === a.id && t.status !== "pending");
-    h += `<div class="card" onclick="openAcc('${a.id}')" style="cursor:pointer"><div class="row"><b>${esc(a.name)}</b><b>${money(sumT(l, "in") - sumT(l, "out"))}</b></div><div class="row mute" style="margin-top:4px"><span class="in">${money(sumT(l, "in"))} In</span><span class="out">${money(sumT(l, "out"))} Out</span></div></div>`;
-  });
-  return (
-    h +
-    (canManage()
-      ? `<button class="btn fab" onclick="addAcc()">+ New project</button>`
-      : "")
-  );
+  return `<div class="section-toolbar"><div><h2>All projects</h2><p class="mute">${L.length} accessible projects</p></div>${canManage()?'<button class="btn" onclick="addAcc()">+ New project</button>':""}</div><div class="project-grid">${L.length ? L.map(a => {
+    const l=S.tx.filter(t=>t.acc===a.id && t.status!=="pending"), i=sumT(l,"in"),o=sumT(l,"out");
+    return `<button class="project-card" onclick="openAcc('${a.id}')"><div class="row"><span class="project-mark">${rkIcon("Building2")}</span><span class="tag">${esc(kindLabel[a.kind]||"Project")}</span></div><h3>${esc(a.name)}</h3><div class="mute">Net approved balance</div><div class="project-balance">${money(i-o)}</div><div class="project-stats"><div><small>Cash in</small><b class="in">${money(i)}</b></div><div><small>Cash out</small><b class="out">${money(o)}</b></div></div><div class="project-card-foot"><span>${l.length} approved entries</span><span>Open project ${rkIcon("ArrowRight")}</span></div></button>`;
+  }).join("") : `<div class="empty">${canManage()?"No projects yet.":"You aren't assigned to a project yet. Ask the admin to add you."}</div>`}</div>`;
 }
+
 function txRow(t, sa) {
   const p = S.reqs.find((r) => r.tx === t.id),
     a = S.accounts.find((x) => x.id === t.acc) || {},
@@ -2307,7 +2380,14 @@ function txRow(t, sa) {
     pt && t.note ? esc(t.note) : "",
     srcName(t.src) ? esc(srcName(t.src)) : "",
   ].filter(Boolean);
-  return `<div class="tx" style="border-left-color:var(--${t.type === "in" ? "acc" : "bad"})"><div class="row"><div style="min-width:0;flex:1"><b>${t.type === "out" && pt ? "Paid to " + esc(pt.name) : esc(t.note || (t.type === "in" ? "Money in" : "Money out"))}</b><div class="tx-meta"><span>${dateText}</span><span class="tx-time">◷ ${timeText}</span>${details.length ? `<span>${details.join(" · ")}</span>` : ""}<span>by ${esc(t.by)}</span></div></div><b class="${t.type} tx-amount">${t.type === "in" ? "+" : "−"}${money(t.amt)}</b></div><div class="row tx-actions">${pd ? '<span class="tag p">Pending for approval</span>' : p ? `<span class="tag p">${p.action === "delete" ? "Delete" : "Edit"} waiting for approval</span>` : "<span></span>"}<span>${t.photo ? `<button class="link" onclick="viewBill('${t.id}')">Bill</button>` : ""}${lock ? "" : `<button class="link" onclick="editTx('${t.id}')">Edit</button><button class="link" onclick="copyTx('${t.id}')">Copy</button><button class="link" style="color:var(--bad)" onclick="delTx('${t.id}')">Delete</button>`}</span></div></div>`;
+  return `<div class="tx" style="border-left-color:var(--${t.type === "in" ? "acc" : "bad"})"><div class="row"><div style="min-width:0;flex:1"><b>${t.type === "out" && pt ? "Paid to " + esc(pt.name) : esc(t.note || (t.type === "in" ? "Money in" : "Money out"))}</b><div class="tx-meta"><span>${dateText}</span><span class="tx-time">◷ ${timeText}</span>${details.length ? `<span>${details.join(" · ")}</span>` : ""}<span>by ${esc(t.by)}</span></div></div><b class="${t.type} tx-amount">${t.type === "in" ? "+" : "−"}${money(t.amt)}</b></div><div class="row tx-actions">${pd ? '<span class="tag p">Pending for approval</span>' : p ? `<span class="tag p">${p.action === "delete" ? "Delete" : "Edit"} waiting for approval</span>` : "<span></span>"}<span>${t.photo ? `<button class="link" onclick="viewBill('${t.id}')">Bill</button>` : ""}${lock ? "" : `<button class="link" onclick="editTx('${t.id}')">Edit</button><button class="link" onclick="copyTx('${t.id}')">Copy</button><button class="link" style="color:var(--bad)" onclick="delTx('${t.id}')">Delete</button>`}</span></div>${isAdmin() ? decisionButtons(t, p) : ""}</div>`;
+}
+// Approve and reject buttons for an entry that is waiting, or has a change waiting.
+function decisionButtons(t, request) {
+  if (t.status === "pending")
+    return `<div class="acts"><button class="btn ghost sm" onclick="decide('${t.id}',false)">Reject</button><button class="btn sm" onclick="decide('${t.id}',true)">Approve</button></div>`;
+  if (!request) return "";
+  return `<div class="mute">Asked by ${esc(request.who)}</div>${request.action === "edit" ? changeLines(t, request.data) : ""}<div class="acts"><button class="btn ghost sm" onclick="resolve('${request.id}',false)">Decline ${request.action}</button><button class="btn sm" onclick="resolve('${request.id}',true)">Approve ${request.action}</button></div>`;
 }
 function copyTx(id) {
   const t = S.tx.find((x) => x.id === id);
@@ -2345,7 +2425,7 @@ function reqView() {
       pr = S.parties.find((x) => x.id === t.party);
     return `<div class="row"><b>${t.type === "in" ? "Cash In" : "Cash Out"}</b><b class="${t.type}">${money(t.amt)}</b></div><div class="mute">${esc(a.name)}${pr ? " · " + esc(pr.name) : ""}${t.note ? " · " + esc(t.note) : ""} · by ${esc(t.by)} · ${fmtD(t.date)}</div>`;
   };
-  const pt = pendT();
+  const pt = pendT().filter(t => canAccessProject(t.acc));
   const waiting = pt
     .map(
       (t) =>
@@ -2353,6 +2433,7 @@ function reqView() {
     )
     .join("");
   const rejected = S.rejected
+    .filter(t => canAccessProject(t.acc))
     .slice()
     .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt))
     .slice(0, 20)
@@ -2367,9 +2448,12 @@ function reqView() {
     (rejected ? `<h2>Recently rejected</h2>${rejected}` : "")
   );
 }
-function decide(id, ok) {
+async function decide(id, ok) {
   if (!isAdmin()) return;
-  return onServer(() => Storage.decideTransaction(id, ok));
+  if (await onServer(() => Storage.decideTransaction(id, ok)))
+    toast(
+      ok ? "Entry approved." : "Entry rejected. It's listed under Approvals.",
+    );
 }
 // People who only see the projects they're assigned to. Admins and Accountants see all.
 const assignableMembers = () =>

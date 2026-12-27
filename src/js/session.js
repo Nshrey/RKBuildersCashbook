@@ -9,7 +9,7 @@ let SESSION = "starting";
 
 function sessionView() {
   const card = (inside) =>
-    `<div class="login"><h1>RK Builders Cash Book</h1><div class="card">${inside}</div></div>`;
+    `<div class="auth-layout"><div class="auth-brand-panel"><div class="auth-brand"><span class="brand-mark">${rkIcon("Building2")}</span><strong>RK BUILDERS</strong></div><div class="auth-message"><h1>Manage your projects.<br>Know your numbers.</h1><p>Construction &amp; financial management</p></div><div class="auth-art" aria-hidden="true"><div></div><div></div><div></div><div></div></div></div><div class="login"><div class="auth-mobile-brand"><span class="brand-mark">${rkIcon("Building2")}</span> RK BUILDERS</div><h1>${SESSION === "login" ? "Welcome back" : "RK Builders Cashbook"}</h1><p class="mute">${SESSION === "login" ? "Sign in to your workspace." : ""}</p><div class="card">${inside}</div></div></div>`;
   if (SESSION === "starting") return card(`<div class="empty">Loading…</div>`);
   if (SESSION === "unreachable")
     return card(
