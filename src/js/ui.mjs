@@ -121,10 +121,7 @@ function enhanceTable() {
   shell.classList.remove("table-enhanced");
   const acc=V.tab==="acc"?V.acc:null;
   const rows=filteredTx(acc);
-  const updateTotals = entries => {
-    const el=document.getElementById("ledger-totals");
-    if(el) { const i=sumT(entries,"in"), o=sumT(entries,"out"); el.innerHTML=three(i,o,i-o); }
-  };
+  const updateTotals = entries => updateLedgerTotals(entries);
   updateTotals(rows);
   if (!desktop.matches) return;
   if (!rows.length) return;
@@ -138,18 +135,33 @@ function enhanceTable() {
   try {
     const instance=new Tabulator(host,{
       data:records,layout:"fitColumns",pagination:true,paginationSize:15,paginationSizeSelector:[15,30,60],
-      placeholder:"No matching payments",responsiveLayout:"collapse",
+      placeholder:"No matching payments",responsiveLayout:"collapse",responsiveLayoutCollapseStartOpen:false,
+      paginationCounter:"rows",
+      rowFormatter:row=>{
+        const toggle=row.getElement().querySelector(".tabulator-responsive-collapse-toggle");
+        if (!toggle) return;
+        toggle.tabIndex=0;
+        toggle.setAttribute("role","button");
+        toggle.setAttribute("aria-label","Toggle transaction details");
+        toggle.setAttribute("aria-expanded",String(toggle.classList.contains("open")));
+        if (!toggle.dataset.accessible) {
+          toggle.dataset.accessible="true";
+          toggle.addEventListener("click",()=>queueMicrotask(()=>toggle.setAttribute("aria-expanded",String(toggle.classList.contains("open")))),true);
+          toggle.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();toggle.click();}});
+        }
+      },
       columns:[
-        {title:"Date",field:"date",minWidth:108,responsive:0,formatter:cell=>textCell(cell.getValue()?fmtD(cell.getValue()):"Undated")},
+        {formatter:"responsiveCollapse",width:36,minWidth:36,hozAlign:"center",headerSort:false,resizable:false,responsive:0},
+        {title:"Date",field:"date",minWidth:86,responsive:0,formatter:cell=>{const v=cell.getValue(); const el=textCell(v?new Date(v+"T12:00:00").toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"2-digit"}):"Undated","ledger-date"); if(v)el.title=fmtD(v); return el;}},
         {title:"Time",field:"time",minWidth:76,formatter:"plaintext",responsive:3},
-        {title:"Description",field:"note",minWidth:155,responsive:0,widthGrow:2,formatter:"plaintext",headerFilter:"input"},
+        {title:"Description",field:"note",minWidth:122,responsive:0,widthGrow:2,formatter:"plaintext",headerFilter:"input"},
         ...(!acc?[{title:"Project",field:"project",minWidth:115,formatter:"plaintext",headerFilter:"input"}]:[]),
         {title:"Category",field:"category",minWidth:110,formatter:"plaintext",responsive:2},
         {title:"Mode",field:"mode",minWidth:75,formatter:"plaintext",responsive:4},
         {title:"By",field:"by",minWidth:90,formatter:"plaintext",responsive:5},
         {title:"Status",field:"status",minWidth:105,formatter:cell=>textCell(cell.getValue(),"ledger-status "+(cell.getValue()==="Approved"?"approved":"pending"))},
-        {title:"Amount",field:"amount",minWidth:125,responsive:0,hozAlign:"right",formatter:cell=>textCell(money(cell.getValue()),cell.getValue()<0?"out ledger-amount":"in ledger-amount")},
-        {title:"Actions",field:"transaction",width:150,minWidth:140,responsive:0,headerSort:false,variableHeight:true,formatter:cell=>{
+        {title:"Amount",field:"amount",minWidth:108,responsive:0,hozAlign:"right",formatter:cell=>textCell(money(cell.getValue()),cell.getValue()<0?"out ledger-amount":"in ledger-amount")},
+        {title:"Actions",field:"transaction",width:140,minWidth:115,responsive:0,headerSort:false,variableHeight:true,formatter:cell=>{
           const t=cell.getValue();
           // Reuse the exact action visibility and approval controls from the legacy card.
           const holder=document.createElement("div");
@@ -157,8 +169,12 @@ function enhanceTable() {
           const row=holder.querySelector(".tx");
           const actions=document.createElement("div");
           actions.className="ledger-actions";
-          const links=row?.querySelector(".tx-actions > span:last-child");
-          if(links) actions.append(links);
+          const links=row?.querySelector(".tx-action-links");
+          if(links) {
+            links.removeAttribute("onclick");
+            links.className="ledger-action-links";
+            actions.append(links);
+          }
           if(isAdmin()) {
             const approvedActions=row?.querySelector(".acts");
             if(approvedActions && t.status==="pending") actions.append(approvedActions);

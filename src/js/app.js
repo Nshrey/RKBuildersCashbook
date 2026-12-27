@@ -1562,15 +1562,10 @@ function filteredTx(acc) {
     );
 }
 function accView() {
-  const a = S.accounts.find((x) => x.id === V.acc),
-    l = filteredTx(a.id),
-    i = sumT(l, "in"),
-    o = sumT(l, "out");
-  return `<div class="card sum"><div class="mute">${kindLabel[a.kind]} balance · ${F.p === "all" ? "All data" : F.p === "day" ? "Selected day" : F.p === "week" ? "Selected week" : F.p === "month" ? "Selected month" : "Selected year"}</div><div class="big">${money(i - o)}</div>${three(i, o)}</div>${listBlock(a.id)}<div class="card"><div class="row"><b>Project team</b>${isOwner() ? `<button class="link" onclick="manageProjectTeam('${a.id}')">Manage</button>` : ""}</div><div class="project-members">${
-    projectMembers(a.id)
-      .map((m) => `<span class="tag">${esc(m.name)} · ${RL[m.role]}</span>`)
-      .join("") || '<span class="mute">No assigned members</span>'
-  }</div></div><div style="text-align:center">${isOwner() ? `<button class="link" style="color:var(--bad)" onclick="delAcc('${a.id}')">Delete this project</button>` : ""}</div><button class="btn fab" onclick="editTx()">+ Add entry</button>`;
+  const a = S.accounts.find((x) => x.id === V.acc);
+  return `${listBlock(a.id)}<div class="card project-team-compact"><div class="row"><b>Project team</b>${isOwner() ? `<button class="link" onclick="manageProjectTeam('${a.id}')">Manage</button>` : ""}</div><div class="project-members">${projectMembers(a.id)
+    .map((m) => `<span class="tag">${esc(m.name)} · ${RL[m.role]}</span>`)
+    .join("") || '<span class="mute">No assigned members</span>'}</div></div><div class="project-delete">${isOwner() ? `<button class="link" style="color:var(--bad)" onclick="delAcc('${a.id}')">Delete this project</button>` : ""}</div>`;
 }
 function setP(p) {
   F.p = p;
@@ -1584,7 +1579,10 @@ function drawList() {
   const l = $("lst");
   if (l) {
     window.RKUI?.disposeTable();
-    l.innerHTML = listHtml(V.tab === "acc" ? V.acc : null);
+    const acc = V.tab === "acc" ? V.acc : null;
+    const entries = filteredTx(acc);
+    updateLedgerTotals(entries);
+    l.innerHTML = listHtml(acc, entries);
     window.RKUI?.enhanceTable();
   }
 }
@@ -1599,7 +1597,8 @@ function listBlock(acc) {
           : F.p === "year"
             ? `<label>Select year</label><input type="number" inputmode="numeric" min="1900" max="2100" step="1" value="${esc(F.yearValue)}" onchange="setFilterValue('yearValue',this.value)">`
             : "";
-  return `<div class="card"><input id="fq" type="search" placeholder="Search name, note or date" value="${esc(F.q)}" oninput="F.q=this.value;drawList()"><div class="chips">${[
+  const entries = filteredTx(acc);
+  return `${ledgerSummary(entries)}<div class="card ledger-filters"><div class="ledger-toolbar"><input id="fq" type="search" aria-label="Search transactions" placeholder="Search name, note or date" value="${esc(F.q)}" oninput="F.q=this.value;drawList()">${acc ? `<button class="btn ledger-add" onclick="editTx()">+ Add entry</button>` : `<button class="btn ledger-add" onclick="chooseEntryProject()">+ New entry</button>`}</div><div class="chips ledger-periods">${[
     ["day", "Daily"],
     ["week", "Weekly"],
     ["month", "Monthly"],
@@ -1610,12 +1609,20 @@ function listBlock(acc) {
       (p) =>
         `<button class="${F.p === p[0] ? "on" : ""}" onclick="setP('${p[0]}')">${p[1]}</button>`,
     )
-    .join("")}</div>${periodPicker}</div><div id="lst">${listHtml(acc)}</div>`;
+    .join("")}</div>${periodPicker}</div><div id="lst">${listHtml(acc, entries)}</div>`;
 }
-function listHtml(acc) {
-  const l = filteredTx(acc),
-    i = sumT(l, "in"),
-    o = sumT(l, "out");
+function ledgerTotalsHtml(entries) {
+  const i = sumT(entries, "in"), o = sumT(entries, "out");
+  return three(i, o, i - o);
+}
+function ledgerSummary(entries) {
+  return `<div class="card sum ledger-summary"><div class="ledger-summary-caption">Approved totals for matching entries</div><div id="ledger-totals" aria-live="polite">${ledgerTotalsHtml(entries)}</div></div>`;
+}
+function updateLedgerTotals(entries) {
+  const el = $("ledger-totals");
+  if (el) el.innerHTML = ledgerTotalsHtml(entries);
+}
+function listHtml(acc, l = filteredTx(acc)) {
   const grouped = {};
   l.forEach((t) => {
     const k = dateKey(t.date) || "Undated";
@@ -1628,7 +1635,7 @@ function listHtml(acc) {
         `<div class="day-heading">${day === "Undated" ? "Undated" : fmtD(day)}</div>${grouped[day].map((t) => txRow(t, !acc)).join("")}`,
     )
     .join("");
-  return `<div class="card sum ledger-summary" style="padding:10px"><div class="ledger-summary-caption">Approved totals for matching entries</div><div id="ledger-totals">${three(i, o, i - o).replace('class="three"', 'class="three" style="margin:0;padding:0;border:0"')}</div></div><div class="ledger-shell"><div id="rk-ledger" class="ledger-table" hidden></div><div class="card tx-groups">${l.length ? rows : '<div class="empty">No entries found for this period.</div>'}</div></div>`;
+  return `<div class="ledger-shell"><div id="rk-ledger" class="ledger-table" hidden></div><div class="card tx-groups">${l.length ? rows : '<div class="empty">No entries found for this period.</div>'}</div></div>`;
 }
 
 let reportRange = "month";
@@ -2123,7 +2130,7 @@ function render() {
     acc: () => (V.acc ? accView() : accList()),
     src: srcView,
     req: reqView,
-    hist: () => `<div class="section-toolbar"><div><h2>Transaction ledger</h2><p class="mute">Search, filter and review your accessible entries.</p></div><button class="btn" onclick="chooseEntryProject()">${rkIcon("Plus")} New entry</button></div>${listBlock(null)}`,
+    hist: () => listBlock(null),
     reports: reportView,
     tools: toolsView,
     calc: calcView,
@@ -2366,22 +2373,40 @@ function txRow(t, sa) {
     pt = S.parties.find((x) => x.id === t.party),
     pd = t.status === "pending",
     lock = p || (pd && !isAdmin());
-  const dateText = fmtD(t.date),
-    timeText = t.time
-      ? new Date(`2000-01-01T${t.time}`).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "Time not recorded";
+  const timeText = t.time
+    ? new Date(`2000-01-01T${t.time}`).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "Time not recorded";
+  const title = t.type === "out" && pt ? "Paid to " + pt.name : (t.note || (t.type === "in" ? "Money in" : "Money out"));
   const details = [
-    sa ? esc(a.name) : "",
-    t.cat ? esc(t.cat) : "",
-    t.mode ? esc(t.mode) : "",
-    pt && t.note ? esc(t.note) : "",
-    srcName(t.src) ? esc(srcName(t.src)) : "",
-  ].filter(Boolean);
-  return `<div class="tx" style="border-left-color:var(--${t.type === "in" ? "acc" : "bad"})"><div class="row"><div style="min-width:0;flex:1"><b>${t.type === "out" && pt ? "Paid to " + esc(pt.name) : esc(t.note || (t.type === "in" ? "Money in" : "Money out"))}</b><div class="tx-meta"><span>${dateText}</span><span class="tx-time">◷ ${timeText}</span>${details.length ? `<span>${details.join(" · ")}</span>` : ""}<span>by ${esc(t.by)}</span></div></div><b class="${t.type} tx-amount">${t.type === "in" ? "+" : "−"}${money(t.amt)}</b></div><div class="row tx-actions">${pd ? '<span class="tag p">Pending for approval</span>' : p ? `<span class="tag p">${p.action === "delete" ? "Delete" : "Edit"} waiting for approval</span>` : "<span></span>"}<span>${t.photo ? `<button class="link" onclick="viewBill('${t.id}')">Bill</button>` : ""}${lock ? "" : `<button class="link" onclick="editTx('${t.id}')">Edit</button><button class="link" onclick="copyTx('${t.id}')">Copy</button><button class="link" style="color:var(--bad)" onclick="delTx('${t.id}')">Delete</button>`}</span></div>${isAdmin() ? decisionButtons(t, p) : ""}</div>`;
+    sa ? a.name : "",
+    t.cat || "",
+    t.mode || "",
+    t.type === "out" && pt && t.note ? t.note : "",
+    srcName(t.src) || "",
+    t.by ? "by " + t.by : "",
+  ].filter(Boolean).map(esc);
+  const status = pd ? '<span class="tag p">Pending approval</span>' : p ? `<span class="tag p">${p.action === "delete" ? "Delete" : "Edit"} waiting for approval</span>` : "";
+  const links = `${t.photo ? `<button class="link" onclick="viewBill('${t.id}')">Bill</button>` : ""}${lock ? "" : `<button class="link" onclick="editTx('${t.id}')">Edit</button><button class="link" onclick="copyTx('${t.id}')">Copy</button><button class="link" style="color:var(--bad)" onclick="delTx('${t.id}')">Delete</button>`}`;
+  return `<div class="tx compact-tx" style="border-left-color:var(--${t.type === "in" ? "acc" : "bad"})">
+    <div class="tx-main">
+      <div class="tx-content"><b class="tx-title">${esc(title)}</b><div class="tx-meta"><span class="tx-time">${esc(timeText)}</span>${details.length ? `<span>${details.join(" · ")}</span>` : ""}</div>${status ? `<div class="tx-state">${status}</div>` : ""}</div>
+      <div class="tx-end"><b class="${t.type} tx-amount">${t.type === "in" ? "+" : "−"}${money(t.amt)}</b>${links ? `<details class="tx-menu"><summary aria-label="Actions for ${esc(title)}" title="Transaction actions">⋯</summary><span class="tx-action-links" onclick="this.closest('details').open=false">${links}</span></details>` : ""}</div>
+    </div>${isAdmin() ? decisionButtons(t, p) : ""}</div>`;
 }
+// Keep only the selected transaction menu open, and support dismissal.
+document.addEventListener("click", (e) => {
+  document.querySelectorAll(".tx-menu[open]").forEach((menu) => {
+    if (!menu.contains(e.target)) menu.open = false;
+  });
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    document.querySelectorAll(".tx-menu[open]").forEach((menu) => {
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    });
+  }
+});
 // Approve and reject buttons for an entry that is waiting, or has a change waiting.
 function decisionButtons(t, request) {
   if (t.status === "pending")
