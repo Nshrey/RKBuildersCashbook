@@ -1,5 +1,17 @@
 *.json
+!package.json
+!package-lock.json
+!vercel.json
+node_modules/
+dist/
+.vite/
 backups/
 .env
+.env.*
+!.env.example
 server/pb_data/
 server/pocketbase.exe
+supabase/.temp/
+tree.txt
+playwright-report/
+test-results/

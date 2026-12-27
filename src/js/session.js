@@ -9,11 +9,11 @@ let SESSION = "starting";
 
 function sessionView() {
   const card = (inside) =>
-    `<div class="login"><h1>RK Builders Cash Book</h1><div class="card">${inside}</div></div>`;
+    `<div class="auth-layout"><div class="auth-brand-panel"><div class="auth-brand"><span class="brand-mark">${rkIcon("Building2")}</span><strong>RK BUILDERS</strong></div><div class="auth-message"><h1>Manage your projects.<br>Know your numbers.</h1><p>Construction &amp; financial management</p></div><div class="auth-art" aria-hidden="true"><div></div><div></div><div></div><div></div></div></div><div class="login"><div class="auth-mobile-brand"><span class="brand-mark">${rkIcon("Building2")}</span> RK BUILDERS</div><h1>${SESSION === "login" ? "Welcome back" : "RK Builders Cashbook"}</h1><p class="mute">${SESSION === "login" ? "Sign in to your workspace." : ""}</p><div class="card">${inside}</div></div></div>`;
   if (SESSION === "starting") return card(`<div class="empty">Loading…</div>`);
   if (SESSION === "unreachable")
     return card(
-      `<b>Can't reach the server</b><div class="mute">Check your internet connection. If it's working, the server may be switched off.</div><button class="btn" onclick="startSession()">Try again</button>`,
+      `<b>Can't reach the server</b><div class="mute">Check your internet connection. If it's working, try again in a few minutes.</div><button class="btn" onclick="location.reload()">Try again</button>`,
     );
   return card(
     `<form onsubmit="event.preventDefault();logIn()"><label for="lphone">Phone number</label><input id="lphone" type="tel" autocomplete="username" required><label for="lpass">Password</label>${passwordInput("lpass", "current-password")}<div class="errmsg" id="lmsg" role="alert"></div><button class="btn" id="lbtn">Log in</button></form><div class="mute" style="margin-top:14px">Forgot your password? Ask the admin to set a new one.</div>`,
@@ -58,8 +58,14 @@ function logOut() {
 
 // Checks the saved login, loads everything and opens the app.
 async function startSession() {
-  if (!Storage.isLoggedIn()) return show("login");
   show("starting");
+  // Renewing an old login can take half a minute to fail, so don't wait for all of it.
+  const login = await Promise.race([
+    Storage.loginState(),
+    new Promise((resolve) => setTimeout(resolve, 8000, "unknown")),
+  ]);
+  if (login === "out") return show("login");
+  if (login === "unknown") return show("unreachable");
   try {
     await Storage.refreshLogin();
     await Storage.load();
@@ -70,9 +76,7 @@ async function startSession() {
   }
   SESSION = "ready";
   refresh();
-  Storage.subscribe(serverChanged).catch((e) =>
-    console.warn("Live updates unavailable", e),
-  );
+  Storage.subscribe(serverChanged);
 }
 
 // ---------------- keeping up to date ----------------
@@ -126,7 +130,10 @@ Storage.onOnlineChange((online) => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) reloadAll();
 });
-window.addEventListener("online", reloadAll);
+window.addEventListener("online", () => {
+  if (SESSION === "unreachable") location.reload();
+  else reloadAll();
+});
 setInterval(() => {
   if (OFFLINE) reloadAll();
 }, 10000);

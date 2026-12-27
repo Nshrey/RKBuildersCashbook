@@ -1,15 +1,14 @@
-// All server calls live here. Screens never talk to PocketBase directly.
+// All server calls live here. Screens never talk to Supabase directly.
 //
 // The server's records and the app's objects have different shapes (for example
 // amount_paise 125050 on the server is amt 1250.5 in the app), so every record is
 // translated on its way in and out.
 const Storage = (() => {
-  // PocketBase normally serves this page, so the API is at the same address.
-  const url = location.protocol.startsWith("http")
-    ? location.origin
-    : "http://127.0.0.1:8090";
-  const pb = new PocketBase(url);
-  pb.autoCancellation(false);
+  const LOGIN_KEY = "cashbook-login"; // where the browser remembers the login
+  const sb = supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
+    auth: { storageKey: LOGIN_KEY, detectSessionInUrl: false },
+  });
+  let me = null; // the logged-in person's id
 
   const COLLECTIONS = [
     "users",
@@ -33,26 +32,48 @@ const Storage = (() => {
   let onOnline = () => {}; // called with true or false after each server call
   let onSignedOut = () => {}; // called when the server no longer accepts the login
 
-  // Every call goes through here, so connection loss and expired logins are
-  // noticed in one place.
+  // Every call goes through here, so connection loss and expired logins are noticed in
+  // one place. Supabase returns errors instead of throwing them; this throws them, with
+  // the HTTP status, or status 0 if the server couldn't be reached.
   async function call(work) {
-    try {
-      const result = await work();
+    const { data, error, status } = await work();
+    if (!error) {
       onOnline(true);
-      return result;
-    } catch (e) {
-      if (e?.status === 0) onOnline(false);
-      else if (e?.status) onOnline(true);
-      if (e?.status === 401) onSignedOut();
-      throw e;
+      return data;
     }
+    const e = new Error(error.message);
+    e.code = error.code;
+    e.status = Number(error.status || status) || 0;
+    if (error.context instanceof Response) {
+      // The "team" function answered with an explanation.
+      e.status = error.context.status;
+      const answer = await error.context.json().catch(() => null);
+      if (answer?.message) e.message = answer.message;
+    }
+    // Without a connection the login can't be renewed, and the call goes out without it.
+    if (e.status === 401 && (await loginState()) === "unknown") e.status = 0;
+    onOnline(e.status !== 0);
+    if (e.status === 401) onSignedOut();
+    throw e;
+  }
+
+  // "in", "out", or "unknown" if the login has to be renewed but there's no connection.
+  async function loginState() {
+    const { data, error } = await sb.auth.getSession();
+    if (data.session) {
+      me = data.session.user.id;
+      return "in";
+    }
+    return error?.name === "AuthRetryableFetchError" ? "unknown" : "out";
   }
 
   // ---------------- translating records ----------------
 
   const paise = (rupees) => Math.round(Number(rupees) * 100);
-  const toServerDate = (date) => date + " 00:00:00.000Z";
-  const day = (serverDate) => String(serverDate).slice(0, 10);
+  const day = (timestamp) => String(timestamp).slice(0, 10);
+  // An empty choice is "" in the app and null on the server.
+  const toRef = (id) => id || null;
+  const fromRef = (id) => id || "";
   const userName = (id) => cache.users.get(id)?.name || "Unknown";
 
   // App field -> [server field, app value to server value, server value to app value]
@@ -61,13 +82,13 @@ const Storage = (() => {
     acc: ["project", same, same],
     type: ["type", same, same],
     amt: ["amount_paise", paise, (v) => v / 100],
-    date: ["date", toServerDate, day],
+    date: ["date", same, same],
     time: ["time", same, same],
     note: ["note", same, same],
     cat: ["category", same, same],
     mode: ["mode", same, same],
-    party: ["party", same, same],
-    src: ["source", same, same],
+    party: ["party", toRef, fromRef],
+    src: ["source", toRef, fromRef],
   };
   function txToServer(d) {
     const out = {};
@@ -89,7 +110,7 @@ const Storage = (() => {
     const tx = all("transactions").map((r) => ({
       id: r.id,
       ...txFromServer(r),
-      photo: r.bill_photo,
+      photo: r.bill_photo || "",
       by: userName(r.created_by),
       status: r.status === "approved" ? "ok" : r.status,
       decidedBy: r.decided_by ? userName(r.decided_by) : "",
@@ -144,7 +165,7 @@ const Storage = (() => {
         proj: b.project,
         amt: b.amount_paise / 100,
         note: b.note,
-        date: day(b.date),
+        date: b.date,
       })),
       labour: all("workers")
         .map((w) => ({
@@ -156,7 +177,7 @@ const Storage = (() => {
         .sort(byName),
       // att["2026-12-25"][worker id] = "P", "A", "H" or "OT"
       att: all("attendance").reduce((att, a) => {
-        (att[day(a.date)] ||= {})[a.worker] = a.mark;
+        (att[a.date] ||= {})[a.worker] = a.mark;
         return att;
       }, {}),
       mats: all("materials")
@@ -165,11 +186,11 @@ const Storage = (() => {
       mm: all("stock_moves").map((m) => ({
         id: m.id,
         mat: m.material,
-        proj: m.project,
+        proj: fromRef(m.project),
         kind: m.kind,
         qty: m.qty,
         note: m.note,
-        date: day(m.date),
+        date: m.date,
         by: userName(m.created_by),
       })),
     };
@@ -177,100 +198,164 @@ const Storage = (() => {
 
   // ---------------- loading and live updates ----------------
 
-  async function load() {
-    const lists = await call(() =>
-      Promise.all(
-        COLLECTIONS.map((c) => pb.collection(c).getFullList({ batch: 1000 })),
-      ),
-    );
-    COLLECTIONS.forEach((c, i) => {
-      cache[c] = new Map(lists[i].map((r) => [r.id, r]));
-    });
+  // Supabase sends at most 1000 rows at a time, so ask again for the ones after the last.
+  const PAGE = 1000;
+  async function loadAll(collection) {
+    const rows = [];
+    for (;;) {
+      const page = await call(() => {
+        const next = sb.from(collection).select().order("id").limit(PAGE);
+        return rows.length ? next.gt("id", rows.at(-1).id) : next;
+      });
+      rows.push(...page);
+      if (page.length < PAGE) return rows;
+    }
   }
-
-  const keep = (collection, record) => cache[collection].set(record.id, record);
+  // Changes that arrive while everything is being loaded may not be in the loaded rows,
+  // so they are remembered and made again afterwards.
+  const loading = new Set();
+  async function load() {
+    const changes = [];
+    loading.add(changes);
+    try {
+      const lists = await Promise.all(COLLECTIONS.map(loadAll));
+      COLLECTIONS.forEach((c, i) => {
+        cache[c] = new Map(lists[i].map((r) => [r.id, r]));
+      });
+      changes.forEach((change) => change());
+    } finally {
+      loading.delete(changes);
+    }
+  }
+  function changeCache(change) {
+    change();
+    loading.forEach((changes) => changes.push(change));
+  }
+  const keep = (collection, record) =>
+    changeCache(() => cache[collection].set(record.id, record));
+  const drop = (collection, id) =>
+    changeCache(() => cache[collection].delete(id));
 
   // Calls onChange() when a record changes, or onChange(true) when everything should be
-  // loaded again: after a reconnect, or when project access may have changed.
-  async function subscribe(onChange) {
-    let connected = false;
-    await pb.realtime.subscribe("PB_CONNECT", () => {
-      if (connected) onChange(true); // a reconnect: updates may have been missed
-      connected = true;
-    });
-    await Promise.all(
-      COLLECTIONS.map((c) =>
-        pb.collection(c).subscribe("*", ({ action, record }) => {
-          if (action === "delete") cache[c].delete(record.id);
-          else keep(c, record);
-          onChange(c === "projects" || c === "users");
-        }),
-      ),
-    );
+  // loaded again: when project access may have changed, or when updates start arriving,
+  // because changes made while there was no connection were missed.
+  let channel = null;
+  function subscribe(onChange) {
+    if (channel) sb.removeChannel(channel);
+    channel = sb
+      .channel("changes")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public" },
+        ({ eventType, table, new: record, old }) => {
+          if (eventType === "DELETE") drop(table, old.id);
+          else keep(table, record);
+          onChange(table === "projects" || table === "users");
+        },
+      )
+      .on("system", {}, ({ extension, status }) => {
+        if (extension === "postgres_changes" && status === "ok") onChange(true);
+      })
+      .subscribe();
   }
 
   // ---------------- writing ----------------
 
-  // PocketBase ids are 15 characters, a-z and 0-9.
-  function newId() {
-    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-    return [...crypto.getRandomValues(new Uint8Array(15))]
-      .map((n) => chars[n % 36])
-      .join("");
-  }
+  const newId = () => crypto.randomUUID();
 
   // Forms pick the id before saving. If the connection drops after the server saved the
   // record but before the answer arrived, saving again finds that record instead of
   // adding the same entry twice.
   async function create(collection, id, data) {
-    const record = await call(async () => {
-      try {
-        return await pb.collection(collection).create({ id, ...data });
-      } catch (e) {
-        if (!e?.response?.data?.id) throw e;
-        return pb.collection(collection).getOne(id);
-      }
-    });
+    let record;
+    try {
+      record = await call(() =>
+        sb
+          .from(collection)
+          .insert({ id, ...data })
+          .select()
+          .single(),
+      );
+    } catch (e) {
+      if (e.code !== "23505" || !e.message.includes("_pkey")) throw e;
+      record = await getOne(collection, id);
+    }
     keep(collection, record);
+    return record;
   }
+  const getOne = (collection, id) =>
+    call(() => sb.from(collection).select().eq("id", id).single());
+  // .single() makes it an error if the person isn't allowed to change the record.
   async function update(collection, id, data) {
     keep(
       collection,
-      await call(() => pb.collection(collection).update(id, data)),
+      await call(() =>
+        sb.from(collection).update(data).eq("id", id).select().single(),
+      ),
     );
   }
   async function remove(collection, id) {
-    await call(() => pb.collection(collection).delete(id));
-    cache[collection].delete(id);
+    await call(() =>
+      sb.from(collection).delete().eq("id", id).select("id").single(),
+    );
+    drop(collection, id);
   }
 
+  // ---------------- entries ----------------
+
+  const photos = () => sb.storage.from("bills");
   // photo: a data: URL = new photo, "" = no photo, anything else = leave as it is.
   async function photoField(photo) {
     if (photo === "") return { bill_photo: null };
     if (!String(photo).startsWith("data:")) return {};
     const blob = await (await fetch(photo)).blob();
-    return { bill_photo: new File([blob], "bill.jpg", { type: blob.type }) };
+    const path = `${me}/${newId()}`;
+    await call(() => photos().upload(path, blob, { contentType: blob.type }));
+    return { bill_photo: path };
+  }
+  // Removes photo files no entry uses any more. The server refuses to delete one that
+  // is in use, and a file left behind does no harm, so nobody has to wait for this.
+  function tidyPhotos(...paths) {
+    const files = paths.filter(Boolean);
+    if (files.length)
+      photos()
+        .remove(files)
+        .catch(() => {});
   }
 
   async function addTransaction(id, d, approved) {
-    await create("transactions", id, {
-      ...txToServer(d),
-      ...(d.photo ? await photoField(d.photo) : {}),
-      created_by: pb.authStore.record.id,
-      status: approved ? "approved" : "pending",
-    });
+    const photo = d.photo ? await photoField(d.photo) : {};
+    try {
+      const saved = await create("transactions", id, {
+        ...txToServer(d),
+        ...photo,
+        created_by: me,
+        status: approved ? "approved" : "pending",
+      });
+      if (saved.bill_photo !== photo.bill_photo) tidyPhotos(photo.bill_photo);
+    } catch (e) {
+      tidyPhotos(photo.bill_photo);
+      throw e;
+    }
   }
   async function updateTransaction(id, d) {
-    await update("transactions", id, {
-      ...txToServer(d),
-      ...(await photoField(d.photo)),
-    });
+    const before = cache.transactions.get(id)?.bill_photo;
+    const photo = await photoField(d.photo);
+    try {
+      await update("transactions", id, { ...txToServer(d), ...photo });
+    } catch (e) {
+      tidyPhotos(photo.bill_photo);
+      throw e;
+    }
+    if ("bill_photo" in photo) tidyPhotos(before);
   }
   const deleteTransaction = async (id) => {
+    const photo = cache.transactions.get(id)?.bill_photo;
     await remove("transactions", id);
+    tidyPhotos(photo);
     // The server deletes its change requests with it.
     for (const r of cache.change_requests.values())
-      if (r.transaction === id) cache.change_requests.delete(r.id);
+      if (r.transaction === id) drop("change_requests", r.id);
   };
   const decideTransaction = (id, ok) =>
     update("transactions", id, { status: ok ? "approved" : "rejected" });
@@ -291,7 +376,7 @@ const Storage = (() => {
   const requestChange = (id, data) =>
     create("change_requests", id, {
       ...data,
-      requested_by: pb.authStore.record.id,
+      requested_by: me,
       status: "pending",
     });
   async function decideRequest(req, ok) {
@@ -300,12 +385,11 @@ const Storage = (() => {
     });
     if (!ok) return;
     // The server has applied the request to the entry.
-    if (req.action === "delete") cache.transactions.delete(req.tx);
-    else
-      keep(
-        "transactions",
-        await call(() => pb.collection("transactions").getOne(req.tx)),
-      );
+    if (req.action === "delete") {
+      tidyPhotos(cache.transactions.get(req.tx)?.bill_photo);
+      drop("transactions", req.tx);
+      drop("change_requests", req.id);
+    } else keep("transactions", await getOne("transactions", req.tx));
   }
 
   const addProject = (id, { name, kind, members }) =>
@@ -315,15 +399,27 @@ const Storage = (() => {
       status: "active",
       members,
     });
-  const changeProjectMembers = (id, add, removeIds) =>
-    update("projects", id, { "members+": add, "members-": removeIds });
+  async function changeProjectMembers(id, add, removeIds) {
+    keep(
+      "projects",
+      await call(() =>
+        sb
+          .rpc("change_project_members", {
+            project_id: id,
+            add_ids: add,
+            remove_ids: removeIds,
+          })
+          .single(),
+      ),
+    );
+  }
   const deleteProject = (id) => remove("projects", id);
 
   const addSource = (id, name) => create("sources", id, { name });
   async function deleteSource(id) {
     await remove("sources", id);
     for (const t of cache.transactions.values())
-      if (t.source === id) t.source = "";
+      if (t.source === id) t.source = null;
   }
 
   // ---------------- vendors and bills ----------------
@@ -332,7 +428,7 @@ const Storage = (() => {
   async function deleteParty(id) {
     await remove("parties", id);
     for (const t of cache.transactions.values())
-      if (t.party === id) t.party = "";
+      if (t.party === id) t.party = null;
   }
   const addBill = (id, b) =>
     create("bills", id, {
@@ -340,8 +436,8 @@ const Storage = (() => {
       project: b.proj,
       amount_paise: paise(b.amt),
       note: b.note,
-      date: toServerDate(b.date),
-      created_by: pb.authStore.record.id,
+      date: b.date,
+      created_by: me,
     });
   const deleteBill = (id) => remove("bills", id);
 
@@ -358,33 +454,25 @@ const Storage = (() => {
 
   // mark: "P", "A", "H", "OT", or "" for no mark.
   async function setAttendance(worker, date, mark) {
-    const marked_by = pb.authStore.record.id;
-    const saved = [...cache.attendance.values()].find(
-      (a) => a.worker === worker && day(a.date) === date,
-    );
-    if (saved && !mark) return remove("attendance", saved.id);
-    if (saved) return update("attendance", saved.id, { mark, marked_by });
-    if (!mark) return;
-    try {
-      await create("attendance", newId(), {
-        worker,
-        date: toServerDate(date),
-        mark,
-        marked_by,
-      });
-    } catch (e) {
-      // Someone else marked this worker a moment ago: change that mark instead.
-      if (!e?.response?.data?.worker && !e?.response?.data?.date) throw e;
-      const other = await call(() =>
-        pb.collection("attendance").getFirstListItem(
-          pb.filter("worker = {:worker} && date = {:date}", {
-            worker,
-            date: toServerDate(date),
-          }),
-        ),
+    if (mark) {
+      // Replaces the mark if there already is one for this worker and day.
+      const record = await call(() =>
+        sb
+          .from("attendance")
+          .upsert(
+            { worker, date, mark, marked_by: me },
+            { onConflict: "worker,date" },
+          )
+          .select()
+          .single(),
       );
-      await update("attendance", other.id, { mark, marked_by });
+      return keep("attendance", record);
     }
+    await call(() =>
+      sb.from("attendance").delete().eq("worker", worker).eq("date", date),
+    );
+    for (const a of cache.attendance.values())
+      if (a.worker === worker && a.date === date) drop("attendance", a.id);
   }
 
   // ---------------- materials ----------------
@@ -395,17 +483,17 @@ const Storage = (() => {
     await remove("materials", id);
     // The server deletes its stock movements with it.
     for (const m of cache.stock_moves.values())
-      if (m.material === id) cache.stock_moves.delete(m.id);
+      if (m.material === id) drop("stock_moves", m.id);
   }
   const addStockMove = (id, m) =>
     create("stock_moves", id, {
       material: m.mat,
-      project: m.proj,
+      project: toRef(m.proj),
       kind: m.kind,
       qty: m.qty,
       note: m.note,
-      date: toServerDate(m.date),
-      created_by: pb.authStore.record.id,
+      date: m.date,
+      created_by: me,
     });
   const deleteStockMove = (id) => remove("stock_moves", id);
 
@@ -418,57 +506,78 @@ const Storage = (() => {
       ? digits.replace(/^(91|0)(?=\d{10}$)/, "")
       : digits;
   }
-  const passwordFields = (password) =>
-    password ? { password, passwordConfirm: password } : {};
-  const addMember = (id, { name, phone, role, password }) =>
-    create("users", id, {
-      name,
-      phone,
-      role,
-      active: true,
-      ...passwordFields(password),
-    });
-  const updateMember = (id, { password, ...data }) =>
-    update("users", id, { ...data, ...passwordFields(password) });
-  const renameMe = (name) => update("users", pb.authStore.record.id, { name });
-  async function changeMyPassword(oldPassword, password) {
-    const me = pb.authStore.record;
-    await update("users", me.id, {
-      oldPassword,
-      ...passwordFields(password),
-    });
-    // The server ends every session of this person, so sign in again here.
-    await login(me.phone, password);
+  // Logins can only be made and changed by the server's "team" function.
+  const team = (body) => call(() => sb.functions.invoke("team", { body }));
+  const addMember = async (id, { name, phone, role, password }) =>
+    keep(
+      "users",
+      await team({ action: "add", id, name, phone, role, password }),
+    );
+  async function updateMember(id, { password, phone, ...data }) {
+    const login = {};
+    if (password) login.password = password;
+    if (phone && phone !== cache.users.get(id)?.phone) login.phone = phone;
+    if (Object.keys(login).length)
+      keep("users", await team({ action: "update", id, ...login }));
+    await update("users", id, data);
   }
+  const renameMe = (name) => update("users", me, { name });
+  // The server also ends this person's sessions on other phones.
+  const changeMyPassword = (oldPassword, password) =>
+    call(() => sb.auth.updateUser({ password, current_password: oldPassword }));
 
   // ---------------- login ----------------
 
+  // Supabase logins need an email, so each phone number has one that can't receive mail.
+  // The "team" function makes them the same way.
   async function login(phone, password) {
-    const users = pb.collection("users");
+    const { user } = await call(() =>
+      sb.auth.signInWithPassword({
+        email: cleanPhone(phone) + "@cashbook.invalid",
+        password,
+      }),
+    );
+    me = user.id;
     try {
-      await call(() => users.authWithPassword(cleanPhone(phone), password));
+      await refreshLogin();
     } catch (e) {
-      // An account made in the dashboard may have its number saved as +91...
-      const typed = String(phone).replace(/[^\d+]/g, "");
-      if (e?.status !== 400 || typed === cleanPhone(phone)) throw e;
-      await call(() => users.authWithPassword(typed, password));
+      logout();
+      throw e;
     }
   }
   function logout() {
-    pb.authStore.clear();
     clearCache();
-    pb.realtime.unsubscribe().catch(() => {});
+    if (channel) sb.removeChannel(channel);
+    channel = null;
+    me = null;
+    sb.auth
+      .signOut({ scope: "local" })
+      .then(({ error }) => {
+        // Without a connection Supabase keeps the login, so forget it here.
+        if (error && !me) localStorage.removeItem(LOGIN_KEY);
+      })
+      .catch(() => {});
   }
-  // Checks with the server that the login still works, and picks up a changed role.
-  const refreshLogin = () => call(() => pb.collection("users").authRefresh());
+  // Checks with the server that this person may still use the app. The server shows
+  // nothing to someone who is deactivated or whose session was ended.
+  async function refreshLogin() {
+    const rows = await call(() => sb.from("users").select().eq("id", me));
+    if (rows.length) return;
+    const e = new Error("This account can't be used.");
+    e.status = 403;
+    throw e;
+  }
+  sb.auth.onAuthStateChange((event) => {
+    if (event === "SIGNED_OUT") onSignedOut();
+  });
 
   // ---------------- reading on demand ----------------
 
-  // Bill photos are private, so each link needs a short-lived key from the server.
+  // Bill photos are private, so each link is made for one person and stops working soon.
   async function photoUrl(txId) {
-    const record = cache.transactions.get(txId);
-    const token = await call(() => pb.files.getToken());
-    return pb.files.getURL(record, record.bill_photo, { token });
+    const path = cache.transactions.get(txId).bill_photo;
+    const { signedUrl } = await call(() => photos().createSignedUrl(path, 300));
+    return signedUrl;
   }
   async function photoData(txId) {
     const link = await photoUrl(txId);
@@ -483,12 +592,14 @@ const Storage = (() => {
     });
   }
   async function auditLog(count) {
-    const page = await call(() =>
-      pb
-        .collection("audit_log")
-        .getList(1, count, { sort: "-created,-@rowid" }),
+    const rows = await call(() =>
+      sb
+        .from("audit_log")
+        .select()
+        .order("id", { ascending: false })
+        .limit(count),
     );
-    return page.items.map((r) => ({
+    return rows.map((r) => ({
       at: r.created,
       who: r.user ? userName(r.user) : "Server dashboard",
       collection: r.collection_name,
@@ -502,14 +613,18 @@ const Storage = (() => {
   function errorText(e) {
     if (e?.status === 0)
       return "Not saved: no connection to the server. Check your internet and try again.";
-    const fields = Object.entries(e?.response?.data || {});
-    if (fields.length)
-      return fields
-        .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v.message}`)
-        .join(" ");
-    if (e?.status === 403 || e?.status === 404)
+    if (e?.code === "23503")
+      return "That can't be done: other records still use this, or something it needs was removed.";
+    if (e?.code === "23505") return "This already exists.";
+    if (/^2[23]/.test(e?.code || ""))
+      return "One of the values isn't valid. Check them and try again.";
+    // A message written for people, from the database rules.
+    if (e?.code === "P0001") return e.message;
+    if (e?.code === "42501" || e?.code === "PGRST116" || e?.status === 401)
       return "You don't have permission to do that, or it no longer exists.";
-    return e?.response?.message || e?.message || "Something went wrong.";
+    if (e?.code === "current_password_invalid")
+      return "The current password is wrong.";
+    return e?.message || "Something went wrong.";
   }
 
   return {
@@ -552,8 +667,8 @@ const Storage = (() => {
     photoUrl,
     photoData,
     auditLog,
-    isLoggedIn: () => pb.authStore.isValid,
-    myId: () => pb.authStore.record?.id || "",
+    loginState,
+    myId: () => me || "",
     onOnlineChange: (fn) => (onOnline = fn),
     onSignedOut: (fn) => (onSignedOut = fn),
   };
