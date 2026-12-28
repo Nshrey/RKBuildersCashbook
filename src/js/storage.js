@@ -9,6 +9,8 @@ const Storage = (() => {
     auth: { storageKey: LOGIN_KEY, detectSessionInUrl: false },
   });
   let me = null; // the logged-in person's id
+  let superAdmin = false; // may they add firms and switch them on or off?
+  let allFirms = []; // for a Super Admin: every firm, with its admins
 
   const COLLECTIONS = [
     "users",
@@ -26,7 +28,11 @@ const Storage = (() => {
   ];
   // Copy of the server's records: collection name -> Map(id -> record).
   const cache = {};
-  const clearCache = () => COLLECTIONS.forEach((c) => (cache[c] = new Map()));
+  const clearCache = () => {
+    COLLECTIONS.forEach((c) => (cache[c] = new Map()));
+    superAdmin = false;
+    allFirms = [];
+  };
   clearCache();
 
   let onOnline = () => {}; // called with true or false after each server call
@@ -120,6 +126,8 @@ const Storage = (() => {
     const firm = all("firms")[0];
     return {
       bizName: firm?.name || "",
+      superAdmin,
+      firms: allFirms,
       accounts: projects
         .map((p) => ({
           id: p.id,
@@ -218,7 +226,10 @@ const Storage = (() => {
     const changes = [];
     loading.add(changes);
     try {
-      const lists = await Promise.all(COLLECTIONS.map(loadAll));
+      const [lists] = await Promise.all([
+        Promise.all(COLLECTIONS.map(loadAll)),
+        superAdmin && loadFirms(),
+      ]);
       COLLECTIONS.forEach((c, i) => {
         cache[c] = new Map(lists[i].map((r) => [r.id, r]));
       });
@@ -532,6 +543,27 @@ const Storage = (() => {
   const changeMyPassword = (oldPassword, password) =>
     call(() => sb.auth.updateUser({ password, current_password: oldPassword }));
 
+  // ---------------- firms, for a Super Admin ----------------
+
+  async function loadFirms() {
+    allFirms = await call(() => sb.rpc("list_firms"));
+  }
+  async function addFirm(id, { firmName, ...admin }) {
+    await team({ action: "add_firm", firm: id, firmName, ...admin });
+    await loadFirms();
+  }
+  async function changeFirm(id, { name, active }) {
+    await call(() =>
+      sb.rpc("change_firm", { firm_id: id, new_name: name, is_active: active }),
+    );
+    await loadFirms();
+    if (cache.firms.has(id)) keep("firms", { ...cache.firms.get(id), name });
+  }
+  async function changeFirmAdmin(id, login) {
+    await team({ action: "update", id, ...login });
+    await loadFirms();
+  }
+
   // ---------------- login ----------------
 
   // Supabase logins need an email, so each phone number has one that can't receive mail.
@@ -567,8 +599,12 @@ const Storage = (() => {
   // Checks with the server that this person may still use the app. The server shows
   // nothing to someone who is deactivated or whose session was ended.
   async function refreshLogin() {
-    const rows = await call(() => sb.from("users").select().eq("id", me));
-    if (rows.length) return;
+    const [rows, isSuper] = await Promise.all([
+      call(() => sb.from("users").select().eq("id", me)),
+      call(() => sb.rpc("i_am_super_admin")),
+    ]);
+    superAdmin = isSuper;
+    if (rows.length || superAdmin) return;
     const e = new Error("This account can't be used.");
     e.status = 403;
     throw e;
@@ -607,7 +643,7 @@ const Storage = (() => {
     );
     return rows.map((r) => ({
       at: r.created,
-      who: r.user ? userName(r.user) : "Server dashboard",
+      who: r.user ? userName(r.user) : "Super Admin",
       collection: r.collection_name,
       action: r.action,
       before: r.before,
@@ -670,6 +706,9 @@ const Storage = (() => {
     updateMember,
     renameMe,
     renameFirm,
+    addFirm,
+    changeFirm,
+    changeFirmAdmin,
     changeMyPassword,
     photoUrl,
     photoData,

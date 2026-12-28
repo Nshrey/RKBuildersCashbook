@@ -21,6 +21,8 @@ let S = {
   att: {},
   mats: [],
   mm: [],
+  superAdmin: false,
+  firms: [],
 };
 
 let V = { tab: "home", acc: null, party: null };
@@ -57,6 +59,9 @@ const RL = {
   staff: "Staff",
 };
 const canManage = () => S.role !== "staff";
+// A Super Admin without a firm of their own only has the Firms screen.
+const firmsOnly = () => S.superAdmin && !S.role;
+const roleLabel = () => RL[S.role] || (S.superAdmin ? "Super Admin" : "");
 function toast(m) {
   const e = $("toast");
   e.textContent = m;
@@ -96,7 +101,7 @@ function refresh() {
   const me = S.team.find((m) => m.id === Storage.myId());
   S.me = me ? me.id : "";
   S.role = me ? me.role : "";
-  S.name = me ? me.name : "";
+  S.name = me ? me.name : S.superAdmin ? "Super Admin" : "";
   render();
 }
 // Runs one save on the server. The open form stays open, with everything typed in it,
@@ -1920,7 +1925,7 @@ function measCalc() {
 
 function settingsSheet() {
   openSheet(
-    `<h2 style="margin-top:0">Settings</h2><div class="card"><b>${esc(S.name)}</b><div class="mute">${RL[S.role]} · ${esc(S.bizName)}</div></div><label>Theme</label><div class="seg" style="display:flex"><button style="flex:1" class="${S.theme !== "dark" ? "on" : ""}" onclick="setTheme('light')">Day</button><button style="flex:1" class="${S.theme === "dark" ? "on" : ""}" onclick="setTheme('dark')">Night</button></div><div class="acts"><button class="btn ghost" onclick="nameSheet()">Change your name</button><button class="btn ghost" onclick="passwordSheet()">Change password</button></div>${isOwner() ? `<div class="acts"><button class="btn ghost" onclick="firmSheet()">Change firm name</button></div>` : ""}<div class="acts"><button class="btn bad" onclick="logOut()">Log out</button><button class="btn" onclick="closeSheet()">Done</button></div>`,
+    `<h2 style="margin-top:0">Settings</h2><div class="card"><b>${esc(S.name)}</b><div class="mute">${firmsOnly() ? "Runs the app for all firms" : `${roleLabel()} · ${esc(S.bizName)}`}</div></div><label>Theme</label><div class="seg" style="display:flex"><button style="flex:1" class="${S.theme !== "dark" ? "on" : ""}" onclick="setTheme('light')">Day</button><button style="flex:1" class="${S.theme === "dark" ? "on" : ""}" onclick="setTheme('dark')">Night</button></div><div class="acts">${firmsOnly() ? "" : `<button class="btn ghost" onclick="nameSheet()">Change your name</button>`}<button class="btn ghost" onclick="passwordSheet()">Change password</button></div>${isOwner() ? `<div class="acts"><button class="btn ghost" onclick="firmSheet()">Change firm name</button></div>` : ""}<div class="acts"><button class="btn bad" onclick="logOut()">Log out</button><button class="btn" onclick="closeSheet()">Done</button></div>`,
     null,
   );
 }
@@ -2118,6 +2123,8 @@ function render() {
     window.RKUI?.enhanceView();
     return;
   }
+  if (firmsOnly()) V.tab = "firms";
+  else if (V.tab === "firms" && !S.superAdmin) V.tab = "home";
   const t = V.tab;
   if (t === "acc" && V.acc && !S.accounts.find((a) => a.id === V.acc))
     V.acc = null;
@@ -2136,6 +2143,7 @@ function render() {
     lab: "Labour attendance",
     team: "Team",
     mat: "Material stock",
+    firms: "Firms",
   };
   const M = {
     home: homeView,
@@ -2152,6 +2160,7 @@ function render() {
     lab: labView,
     team: teamView,
     mat: matView,
+    firms: firmsView,
   };
   const back =
     t === "home"
@@ -2179,12 +2188,12 @@ function render() {
         <div class="row header-left">
           <button class="icon-button mobile-menu" onclick="toggleNav()" aria-label="Open navigation" aria-expanded="false">${rkIcon("Menu")}</button>
           ${back && (detailed || ["calc","meas"].includes(t)) ? `<button class="icon-button" onclick="go('${back}')" aria-label="Back">${rkIcon("ArrowLeft")}</button>` : ""}
-          <div><div class="breadcrumb">${esc(S.bizName)} <span>/</span> ${detailed ? esc(T[t]) : "Workspace"}</div><h1>${esc(ttl)}</h1></div>
+          <div><div class="breadcrumb">${esc(t === "firms" ? CONFIG.appName : S.bizName)} <span>/</span> ${t === "firms" ? "Super Admin" : detailed ? esc(T[t]) : "Workspace"}</div><h1>${esc(ttl)}</h1></div>
         </div>
         <div class="header-actions">
           <button class="icon-button theme-button" onclick="toggleWorkspaceTheme()" aria-label="Switch colour theme" title="Switch colour theme">${rkIcon(S.theme === "dark" ? "Sun" : "Moon")}</button>
           ${isOwner() ? `<button class="icon-button" onclick="auditSheet()" title="Activity" aria-label="Activity history">${rkIcon("History")}</button>` : ""}
-          <button class="profile-button" onclick="settingsSheet()" aria-label="Account settings"><span class="avatar">${esc(initials(S.name))}</span><span class="profile-text"><b>${esc(S.name || RL[S.role] || "Account")}</b><small>${esc(RL[S.role] || "")}</small></span>${rkIcon("ChevronDown")}</button>
+          <button class="profile-button" onclick="settingsSheet()" aria-label="Account settings"><span class="avatar">${esc(initials(S.name))}</span><span class="profile-text"><b>${esc(S.name || "Account")}</b><small>${esc(roleLabel())}</small></span>${rkIcon("ChevronDown")}</button>
         </div>
       </header>
       <div class="page-view" data-view="${t}" data-detail="${Boolean(detailed)}">${M[t]()}</div>
@@ -2206,19 +2215,22 @@ function navItem(tab, label, icon, active, count = 0) {
   return `<button class="nav-item ${active === tab ? "active" : ""}" onclick="go('${tab}')" ${active === tab ? 'aria-current="page"' : ""}>${rkIcon(icon)}<span>${label}</span>${count ? `<span class="nav-count">${count}</span>` : ""}</button>`;
 }
 function sidebarView(t) {
-  const groups = [
+  const firms = ["Super Admin", [["firms","Firms","Building2"]]];
+  const groups = firmsOnly() ? [firms] : [
+    ...(S.superAdmin ? [firms] : []),
     ["Workspace", [["home","Overview","LayoutDashboard"],["projectdash","Project dashboard","ChartColumn"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck",visiblePending()]]],
     ["Site operations", [["party","Vendors","Handshake"],["lab","Labour","HardHat"],["mat","Materials","Package"],["team","Team","Users"]]],
     ["Finance & tools", [["src","Sources","Wallet"],["reports","Reports","ChartNoAxesCombined"],["tools","Tools","Calculator"]]]
   ];
   const active = ["calc","meas"].includes(t) ? "tools" : t;
   return `<button class="nav-scrim" onclick="toggleNav(false)" aria-label="Close navigation"></button><aside class="sidebar" aria-label="Main navigation">
-    <button class="brand" onclick="go('home')"><span class="brand-mark">${rkIcon("Building2")}</span><span><strong title="${esc(S.bizName)}">${esc(S.bizName)}</strong><small>${esc(CONFIG.appName)}</small></span></button>
+    <button class="brand" onclick="go('home')"><span class="brand-mark">${rkIcon("Building2")}</span><span><strong title="${esc(S.bizName)}">${esc(S.bizName || CONFIG.appName)}</strong><small>${esc(firmsOnly() ? "Super Admin" : CONFIG.appName)}</small></span></button>
     <div class="sidebar-links">${groups.map(([label,items]) => `<div class="nav-group"><div class="nav-label">${label}</div>${items.map(([id,n,icon,count])=>navItem(id,n,icon,active,count)).join("")}</div>`).join("")}</div>
-    <div class="sidebar-footer"><button class="nav-item" onclick="dataSheet()">${rkIcon("Download")}<span>Export data</span></button><button class="nav-item" onclick="settingsSheet()">${rkIcon("Settings")}<span>Settings</span></button><div class="sidebar-user"><span class="avatar">${esc(initials(S.name))}</span><div><strong>${esc(S.name || "Account")}</strong><small>${esc(RL[S.role] || "")}</small></div><button class="icon-button" onclick="logOut()" aria-label="Log out" title="Log out">${rkIcon("LogOut")}</button></div></div>
+    <div class="sidebar-footer">${firmsOnly() ? "" : `<button class="nav-item" onclick="dataSheet()">${rkIcon("Download")}<span>Export data</span></button>`}<button class="nav-item" onclick="settingsSheet()">${rkIcon("Settings")}<span>Settings</span></button><div class="sidebar-user"><span class="avatar">${esc(initials(S.name))}</span><div><strong>${esc(S.name || "Account")}</strong><small>${esc(roleLabel())}</small></div><button class="icon-button" onclick="logOut()" aria-label="Log out" title="Log out">${rkIcon("LogOut")}</button></div></div>
   </aside>`;
 }
 function mobileNav(t) {
+  if (firmsOnly()) return "";
   return `<div class="mobile-tabs" aria-label="Quick navigation">${[["home","Overview","LayoutDashboard"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck"]].map(([id,l,i])=>navItem(id,l,i,t)).join("")}<button class="nav-item" onclick="toggleNav()" aria-label="More navigation">${rkIcon("Menu")}<span>More</span></button></div>`;
 }
 function toggleNav(force) {
@@ -2835,6 +2847,86 @@ function editMember(id) {
 function showMemberProjects() {
   if ($("f2"))
     $("memberprojects").hidden = !["manager", "staff"].includes($("f2").value);
+}
+
+// ---------------- firms, for a Super Admin ----------------
+
+function firmsView() {
+  const on = S.firms.filter((f) => f.active).length;
+  return `<div class="section-toolbar"><div><h2>All firms</h2><p class="mute">${S.firms.length} firms, ${on} switched on</p></div><button class="btn" onclick="addFirm()">+ New firm</button></div>${
+    S.firms
+      .map(
+        (f) =>
+          `<div class="card" onclick="editFirm('${f.id}')" style="cursor:pointer"><div class="row"><div><b>${esc(f.name)}</b><div class="mute">${f.admins.length ? "Admin: " + f.admins.map((a) => `${esc(a.name)} (${esc(a.phone)})`).join(", ") : "No active admin"}</div><div class="mute">${f.people} ${f.people === 1 ? "person" : "people"} · ${f.projects} ${f.projects === 1 ? "project" : "projects"}</div></div>${f.active ? "" : '<span class="tag p">Switched off</span>'}</div></div>`,
+      )
+      .join("") || '<div class="empty">No firms yet.</div>'
+  }<div class="mute" style="margin:10px 4px">Each firm's admin adds its projects and team. You don't see a firm's entries or money here.</div>`;
+}
+// Reads the phone and password fields, or shows what's wrong and returns null.
+function readLogin(passwordNeeded) {
+  const phone = Storage.cleanPhone($("f3").value),
+    password = $("f4").value;
+  if (phone.length !== 10) return toast("Enter a 10-digit phone number."), null;
+  if ((passwordNeeded || password) && password.length < 8)
+    return toast("The password needs at least 8 characters."), null;
+  return { phone, ...(password ? { password } : {}) };
+}
+const phoneField = (value = "") =>
+  `<label for="f3">Phone number (used to log in)</label><input id="f3" type="tel" value="${esc(value)}" placeholder="10-digit number">`;
+function addFirm() {
+  const firm = Storage.newId(),
+    id = Storage.newId();
+  formSheet(
+    "New firm",
+    `<label for="f1">Firm name</label><input id="f1" maxlength="120"><h3 style="margin-top:18px">Firm admin</h3><div class="mute">This person adds the firm's projects and team. Give them the phone number and password to log in.</div><label for="f2">Name</label><input id="f2" maxlength="100">${phoneField()}<label for="f4">Password (at least 8 characters)</label>${passwordInput("f4", "new-password")}`,
+    "Add firm",
+    async () => {
+      const firmName = $("f1").value.trim(),
+        name = $("f2").value.trim();
+      if (!firmName) return $("f1").focus();
+      if (!name) return $("f2").focus();
+      const login = readLogin(true);
+      if (!login) return;
+      if (
+        await onServer(() => Storage.addFirm(firm, { firmName, id, name, ...login }))
+      ) {
+        closeSheet();
+        toast(`${firmName} was added.`);
+      }
+    },
+  );
+}
+function editFirm(id) {
+  const f = S.firms.find((x) => x.id === id);
+  formSheet(
+    "Edit firm",
+    `<label for="f1">Firm name</label><input id="f1" maxlength="120" value="${esc(f.name)}"><label class="row" style="justify-content:flex-start;color:var(--ink);margin-top:16px"><input type="checkbox" id="f5" ${f.active ? "checked" : ""} style="width:auto">Firm can use the app</label><div class="mute">Untick this to shut out everyone in the firm. Its data is kept.</div><h3 style="margin-top:18px">Admins</h3>${f.admins.map((a) => `<div class="row" style="margin-top:8px"><div>${esc(a.name)}<div class="mute">${esc(a.phone)}</div></div><button class="link" onclick="editFirmAdmin('${f.id}','${a.id}')">Change login</button></div>`).join("") || '<div class="mute">No active admin.</div>'}`,
+    "Save",
+    async () => {
+      const name = $("f1").value.trim(),
+        active = $("f5").checked;
+      if (!name) return $("f1").focus();
+      if (await onServer(() => Storage.changeFirm(id, { name, active })))
+        closeSheet();
+    },
+  );
+}
+function editFirmAdmin(firmId, id) {
+  const f = S.firms.find((x) => x.id === firmId),
+    a = f.admins.find((x) => x.id === id);
+  formSheet(
+    "Change login",
+    `<div class="mute">${esc(a.name)} · ${esc(f.name)}</div>${phoneField(a.phone)}<label for="f4">New password (leave empty to keep the current one)</label>${passwordInput("f4", "new-password")}<div class="mute" style="margin-top:8px">A new password logs them out on every phone.</div>`,
+    "Save",
+    async () => {
+      const login = readLogin(false);
+      if (!login) return;
+      if (await onServer(() => Storage.changeFirmAdmin(id, login))) {
+        closeSheet();
+        toast("Login changed.");
+      }
+    },
+  );
 }
 
 function matStock(id) {

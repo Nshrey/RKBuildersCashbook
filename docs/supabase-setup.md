@@ -26,27 +26,34 @@ npx supabase functions deploy team --use-api
 `config push` shows what will change and asks first. It turns off public sign-up and makes
 people give their current password to change it, so don't skip it.
 
-## 3. Add a firm
+## 3. Make the Super Admin
 
-Do this for the first firm and for every new one.
+The Super Admin adds firms in the app. This is needed once; every other login is made in the
+app.
 
-1. In the dashboard: **Authentication > Users > Add user > Create new user**.
-   - Email: the firm admin's 10-digit phone number followed by `@cashbook.invalid`, for
-     example `9876543210@cashbook.invalid`
+1. In the dashboard: **Authentication > Users > Add user > Create new user**. Skip this if
+   the person already logs in to the app.
+   - Email: their 10-digit phone number followed by `@cashbook.invalid`, for example
+     `9876543210@cashbook.invalid`
    - Password: at least 8 characters
    - Tick **Auto Confirm User**
-2. In the **SQL Editor**, with the firm's name, the same number and the admin's name:
+2. In the **SQL Editor**, with the same number:
 
    ```sql
-   select private.create_firm('Firm name', '9876543210', 'Admin name');
+   select private.make_super_admin('9876543210');
    ```
 
-That admin adds everyone else in the app, on the Team screen, and can change the firm's name
-under Settings. People log in with only their phone number and password. A phone number
-belongs to one person in one firm.
+## Who does what
 
-To shut a firm out, for example when it stops paying, untick **active** for it in the
-**Table Editor > firms**. Its data is kept, and ticking it again brings everything back.
+- **Super Admin:** on the **Firms** screen, adds a firm with its first admin, renames firms,
+  switches them on or off, and gives a firm's admin a new password or phone number. Doesn't
+  see a firm's entries or money.
+- **Firm admin:** does everything inside their own firm: projects, team, entries, approvals.
+- **Accountant, manager, staff:** work inside their firm, as before.
+
+Switching a firm off shuts out everyone in it and keeps its data. A phone number belongs to
+one person in one firm. Someone who is a firm's admin and also Super Admin uses one login for
+both.
 
 ## 4. Connect the app
 

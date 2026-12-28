@@ -7,6 +7,8 @@
 //
 // `npx supabase status` shows both keys. `npx supabase db reset` clears the test data.
 
+import { execFileSync } from "node:child_process";
+
 const URL_ = process.env.SUPABASE_URL || "http://127.0.0.1:54321";
 const SECRET = process.env.SUPABASE_SECRET_KEY;
 const PUBLISHABLE = process.env.SUPABASE_PUBLISHABLE_KEY;
@@ -366,7 +368,8 @@ async function main() {
   r = await team(A, { action: "update", id: newId, phone: staff.phone });
   check("it can't be changed to a number in use", !r.ok && (await login("94" + run + "0")).ok, r);
 
-  await twoFirms(firm, siteA, tables);
+  const second = await twoFirms(firm, siteA, tables);
+  await superAdmin(firm, second, tables);
 
   // ---- ending access ----
   const own = await api("PUT", "/auth/v1/user", ST, { password: "brand-new-pass" });
@@ -502,6 +505,93 @@ async function twoFirms(one, siteOne, tables) {
   check("the other firm carries on", (await list("projects", A1)).data.length > 0);
   await must(change("firms", two.firm, "server", { active: true }));
   check("switching it back on brings everything back", (await list("transactions", A2)).data.length === 1);
+  return two;
+}
+
+// ---- the Super Admin, who runs the app for all firms ----
+async function superAdmin(one, two, tables) {
+  const A1 = one.admin.token, A2 = two.admin.token;
+  let r;
+  const phone = "70" + run + "0", id = uuid();
+  await must(api("POST", "/auth/v1/admin/users", "server", { id, email: phone + "@cashbook.invalid", password: PASS, email_confirm: true }));
+  runSql(`select private.make_super_admin('${phone}')`);
+  const SU = (await login(phone)).data.access_token;
+  const firms = async (who) => (await rpc("list_firms", who, {})).data;
+
+  r = await rpc("i_am_super_admin", SU, {});
+  check("a Super Admin is recognised", r.data === true, r);
+  r = await rpc("i_am_super_admin", A1, {});
+  check("a firm's admin isn't one", r.data === false, r);
+  const all = await firms(SU);
+  const rowTwo = all.find?.((f) => f.id === two.firm);
+  check("they see every firm with its admins", rowTwo?.admins[0].phone === two.admin.phone && all.some((f) => f.id === one.firm), { status: "", data: rowTwo });
+  const seen = [];
+  for (const t of tables) if ((await list(t, SU)).data?.length) seen.push(t);
+  check("but none of the firms' records", !seen.length, { status: "", data: seen });
+  r = await add("projects", SU, { name: "x", firm: one.firm });
+  check("and can't add any", !r.ok, r);
+
+  for (const [name, who] of [["a firm's admin", A1], ["staff", one.manager.token], ["a stranger", null]]) {
+    const tries = [await rpc("list_firms", who, {}), await rpc("change_firm", who, { firm_id: two.firm, new_name: "x", is_active: false }),
+      await team(who, { action: "add_firm", firm: uuid(), firmName: "x", id: uuid(), name: "x", phone: "71" + run + "9", password: PASS })];
+    check(`${name} can't list, change or add firms`, tries.every((x) => !x.ok), { status: "", data: tries.map(brief) });
+  }
+  for (const [name, args] of [["team_add_firm", { new_firm: uuid(), firm_name: "x", person: uuid(), admin_name: "x", admin_phone: "7000000000" }],
+    ["team_check", { person: one.staff.id }]]) {
+    r = await rpc(name, SU, { actor: id, ...args });
+    check(`${name} is only for the server`, !r.ok, r);
+  }
+
+  const firm = uuid(), boss = uuid(), bossPhone = "71" + run + "0";
+  const request = { action: "add_firm", firm, firmName: "Firm Three", id: boss, name: "Boss", phone: bossPhone, password: PASS };
+  r = await team(SU, request);
+  const B = (await login(bossPhone)).data.access_token;
+  check("a Super Admin adds a firm and its admin", r.ok && (await list("firms", B)).data[0]?.name === "Firm Three" && (await rpc("i_am_admin", B, {})).data === true, r);
+  r = await team(SU, request);
+  check("sending it twice adds one firm", r.ok && (await firms(SU)).filter((f) => f.name === "Firm Three").length === 1, r);
+  r = await team(SU, { ...request, firm: uuid(), id: uuid(), firmName: "Firm Four" });
+  check("a phone number in use is refused, and no firm is left behind", !r.ok && /already uses/.test(r.data.message) && !(await firms(SU)).some((f) => f.name === "Firm Four"), r);
+  r = await team(SU, { ...request, firm: uuid(), id: uuid(), phone: "72" + run + "0", firmName: " " });
+  check("a firm needs a name, and no login is left behind", !r.ok && !(await login("72" + run + "0")).ok, r);
+  r = await team(B, { action: "add", id: uuid(), name: "Worker", phone: "73" + run + "0", role: "staff", password: PASS });
+  check("the new admin can add their own people", r.data?.firm === firm, r);
+  r = await team(SU, { action: "add", id: uuid(), name: "x", phone: "74" + run + "0", role: "admin", password: PASS });
+  check("a Super Admin can't add people inside a firm", !r.ok, r);
+
+  r = await rpc("change_firm", SU, { firm_id: firm, new_name: "Firm 3", is_active: false });
+  check("they can rename a firm and switch it off", r.ok && (await firms(SU)).find((f) => f.id === firm).name === "Firm 3" && !(await list("projects", B)).data.length && !(await list("firms", B)).data.length, r);
+  await must(rpc("change_firm", SU, { firm_id: firm, new_name: "Firm 3", is_active: true }).then((x) => ({ ...x, data: true })));
+  const log = (await list("audit_log", B, `record_id=eq.${firm}&order=id`)).data;
+  check("the firm's log shows it, without naming anyone from outside", log.length === 3 && log.every((x) => x.user === null), { status: "", data: log });
+
+  r = await team(SU, { action: "update", id: boss, password: "new-pass-123" });
+  check("they can set a new password for a firm's admin", r.ok && (await login(bossPhone, "new-pass-123")).ok && !(await login(bossPhone)).ok, r);
+  check("which ends the admin's open sessions", !(await list("firms", B)).data.length);
+  r = await team(SU, { action: "update", id: boss, phone: "75" + run + "0" });
+  check("and change their phone number", r.data?.phone === "75" + run + "0" && (await login("75" + run + "0", "new-pass-123")).ok, r);
+  r = await team(SU, { action: "update", id: one.manager.id, password: "new-pass-123" });
+  check("but not for the rest of the team", !r.ok && (await login(one.manager.phone)).ok, r);
+
+  // Someone who runs the app and also has their own firm.
+  const both = uuid(), bothPhone = "76" + run + "0";
+  await must(team(A2, { action: "add", id: both, name: "Both", phone: bothPhone, role: "admin", password: PASS }));
+  runSql(`select private.make_super_admin('${bothPhone}')`);
+  const BO = (await login(bothPhone)).data.access_token;
+  check("one login can be both", (await firms(BO)).length >= 3 && (await list("projects", BO)).data.every((x) => x.firm === two.firm) && (await list("projects", BO)).data.length === 1);
+  for (const [name, who] of [["another admin in their firm", A2], ["another Super Admin", SU]]) {
+    r = await team(who, { action: "update", id: both, password: "taken-over-1", phone: "77" + run + "0" });
+    check(`${name} can't take over a Super Admin's login`, !r.ok && (await login(bothPhone)).ok && !(await login(bothPhone, "taken-over-1")).ok, r);
+  }
+  r = await rpc("change_firm", BO, { firm_id: one.firm, new_name: "Firm One", is_active: true });
+  check("their work on other firms can be logged too", r.ok, r);
+  await must(api("POST", "/auth/v1/logout?scope=global", SU).then((x) => ({ ...x, data: true })));
+  check("a logged-out Super Admin session stops working", !(await rpc("list_firms", SU, {})).ok);
+}
+
+// Super Admins can only be made inside the database, so this needs its container.
+function runSql(sql) {
+  const name = process.env.SUPABASE_DB_CONTAINER || "supabase_db_rk-cashbook";
+  execFileSync("docker", ["exec", name, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAtc", sql]);
 }
 
 try {
