@@ -1,11 +1,15 @@
 import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // The existing application uses classic scripts and inline event handlers.
 // Keep their global scope and copy them verbatim into the Vite build.
-const classicScripts = ["js/vendor/supabase.umd.js", "js/config.js", "js/storage.js", "js/app.js", "js/session.js"];
+// Copy the classic .js scripts recursively so adding a feature file needs only
+// its script tag in index.html. The separately bundled ui.mjs is not copied.
+const classicScripts = globSync("js/**/*.js", {
+  cwd: fileURLToPath(new URL("./src/", import.meta.url)),
+}).map((file) => file.replaceAll("\\", "/"));
 function preserveClassicScripts() {
   return {
     name: "rk-classic-scripts",
