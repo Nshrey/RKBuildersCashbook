@@ -19,7 +19,7 @@ function changeLines(t, data) {
   return Object.keys(data)
     .map((k) => {
       const [label, text] = show[k];
-      const say = (v) => esc((v && text(v)) || "none");
+      const say = (v) => (v ? esc(text(v) || "Not visible to you") : "none");
       return `<div style="margin-top:6px">${label}: ${say(t[k])} → <b>${say(data[k])}</b></div>`;
     })
     .join("");
@@ -32,23 +32,30 @@ function reqView0() {
   });
   if (!visibleReqs.length)
     return `<div class="empty">Nothing waiting for approval.<br>Staff changes to existing entries show up here.</div>`;
-  let h = isAdmin()
+  let h = approveLimit()
     ? ""
-    : `<div class="mute" style="margin:6px 0">Only the admin can approve or decline.</div>`;
+    : `<div class="mute" style="margin:6px 0">Someone who can approve will look at these.</div>`;
   visibleReqs.forEach((r) => {
     const t = S.tx.find((x) => x.id === r.tx);
     const a = S.accounts.find((x) => x.id === t.acc);
-    h += `<div class="card"><div class="row"><b>${r.action === "delete" ? "Delete entry" : "Edit entry"}</b><span class="tag">${fmtD(r.date)}</span></div><div class="mute">${esc(a ? a.name : "")} · ${esc(t.note || "No note")} · ${t.type === "in" ? "+" : "−"}${money(t.amt)} · asked by ${esc(r.who)}</div>${r.action === "edit" ? changeLines(t, r.data) : ""}${isAdmin() ? `<div class="acts"><button class="btn ghost sm" onclick="resolve('${r.id}',false)">Decline</button><button class="btn sm" onclick="resolve('${r.id}',true)">Approve</button></div>` : ""}</div>`;
+    h += `<div class="card"><div class="row"><b>${r.action === "delete" ? "Delete entry" : "Edit entry"}</b><span class="tag">${fmtD(r.date)}</span></div><div class="mute">${esc(a ? a.name : "")} · ${esc(t.note || "No note")} · ${t.type === "in" ? "+" : "−"}${money(t.amt)} · asked by ${esc(r.who)}</div>${r.action === "edit" ? changeLines(t, r.data) : ""}${mayResolve(r, t) ? `<div class="acts"><button class="btn ghost sm" onclick="resolve('${r.id}',false)">Decline</button><button class="btn sm" onclick="resolve('${r.id}',true)">Approve</button></div>` : needsHigher()}</div>`;
   });
   return h;
 }
 
 function resolve(id, ok) {
-  if (!isAdmin())
-    return toast("Only an admin or accountant can approve changes.");
-  const r = S.reqs.find((x) => x.id === id);
-  if (r) return onServer(() => Storage.decideRequest(r, ok));
+  const r = S.reqs.find((x) => x.id === id),
+    t = r && S.tx.find((x) => x.id === r.tx);
+  if (!t) return;
+  if (!mayResolve(r, t)) return toast("This needs someone with a higher limit.");
+  return onServer(() => Storage.decideRequest(r, ok));
 }
+
+// Shown to approvers on what is above their limit, or is their own.
+const needsHigher = () =>
+  approveLimit()
+    ? `<div class="mute">Needs approval by someone with a higher limit.</div>`
+    : "";
 
 const pendT = () => S.tx.filter((t) => t.status === "pending");
 
@@ -60,9 +67,10 @@ function visiblePending() {
 
 // Approve and reject buttons for an entry that is waiting, or has a change waiting.
 function decisionButtons(t, request) {
+  if (t.status === "pending" && !mayDecide(t)) return "";
   if (t.status === "pending")
     return `<div class="acts"><button class="btn ghost sm" onclick="decide('${t.id}',false)">Reject</button><button class="btn sm" onclick="decide('${t.id}',true)">Approve</button></div>`;
-  if (!request) return "";
+  if (!request || !mayResolve(request, t)) return "";
   return `<div class="mute">Asked by ${esc(request.who)}</div>${request.action === "edit" ? changeLines(t, request.data) : ""}<div class="acts"><button class="btn ghost sm" onclick="resolve('${request.id}',false)">Decline ${request.action}</button><button class="btn sm" onclick="resolve('${request.id}',true)">Approve ${request.action}</button></div>`;
 }
 
@@ -76,7 +84,7 @@ function reqView() {
   const waiting = pt
     .map(
       (t) =>
-        `<div class="card">${line(t)}${t.photo ? `<button class="link" onclick="viewBill('${t.id}')">View bill</button>` : ""}${isAdmin() ? `<div class="acts"><button class="btn ghost sm" onclick="decide('${t.id}',false)">Reject</button><button class="btn sm" onclick="decide('${t.id}',true)">Approve</button></div>` : ""}</div>`,
+        `<div class="card">${line(t)}${t.photo ? `<button class="link" onclick="viewBill('${t.id}')">View bill</button>` : ""}${mayDecide(t) ? `<div class="acts"><button class="btn ghost sm" onclick="decide('${t.id}',false)">Reject</button><button class="btn sm" onclick="decide('${t.id}',true)">Approve</button></div>` : needsHigher()}</div>`,
     )
     .join("");
   const rejected = S.rejected
@@ -97,7 +105,8 @@ function reqView() {
 }
 
 async function decide(id, ok) {
-  if (!isAdmin()) return;
+  const t = S.tx.find((x) => x.id === id);
+  if (!t || !mayDecide(t)) return toast("This needs someone with a higher limit.");
   if (await onServer(() => Storage.decideTransaction(id, ok)))
     toast(
       ok ? "Entry approved." : "Entry rejected. It's listed under Approvals.",

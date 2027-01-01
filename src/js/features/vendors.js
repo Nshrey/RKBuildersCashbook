@@ -8,7 +8,7 @@ function srcView() {
     const l = S.tx.filter((t) => t.src === s.id && canAccessProject(t.acc));
     const tot = l.reduce((a, t) => a + (t.type === "in" ? t.amt : -t.amt), 0);
     const accs = new Set(l.map((t) => t.acc)).size;
-    h += `<div class="card"><div class="row"><div><b>${esc(s.name)}</b><div class="mute">${l.length} entries in ${accs} project${accs === 1 ? "" : "s"}</div></div><div><b>${money(tot)}</b></div></div>${isOwner() ? `<div style="text-align:right"><button class="link" style="color:var(--bad)" onclick="delSrc('${s.id}')">Remove</button></div>` : ""}</div>`;
+    h += `<div class="card"><div class="row"><div><b>${esc(s.name)}</b><div class="mute">${l.length} entries in ${accs} project${accs === 1 ? "" : "s"}</div></div>${seesAllEntries() ? `<div><b>${money(tot)}</b></div>` : ""}</div>${isOwner() ? `<div style="text-align:right"><button class="link" style="color:var(--bad)" onclick="delSrc('${s.id}')">Remove</button></div>` : ""}</div>`;
   });
   return (
     h +
@@ -69,7 +69,7 @@ function partyView() {
         ? S.parties
             .map(
               (x) =>
-                `<div class="card" onclick="V.party='${x.id}';pushRoute();render();window.scrollTo(0,0)" style="cursor:pointer"><div class="row"><div><b>${esc(x.name)}</b><div class="mute">${x.type}</div></div><div><b class="out">${money(ptBill(x.id) - ptPaid(x.id))}</b><div class="mute" style="text-align:right">To pay</div></div></div></div>`,
+                `<div class="card" onclick="V.party='${x.id}';pushRoute();render();window.scrollTo(0,0)" style="cursor:pointer"><div class="row"><div><b>${esc(x.name)}</b><div class="mute">${x.type}</div></div>${seesAllEntries() ? `<div><b class="out">${money(ptBill(x.id) - ptPaid(x.id))}</b><div class="mute" style="text-align:right">To pay</div></div>` : ""}</div></div>`,
             )
             .join("")
         : '<div class="empty">Add contractors and suppliers to track what you owe them.</div>') +
@@ -105,7 +105,7 @@ function partyView() {
         c: "in",
       })),
   ].sort((x, y) => y.d.localeCompare(x.d));
-  return `<div class="card sum"><div class="mute">${p.type} · To pay</div><div class="big">${money(b - d)}</div><div class="three"><div><b>${money(b)}</b><div class="mute">Billed</div></div><div><b class="in">${money(d)}</b><div class="mute">Paid</div></div></div></div><div class="acts">${canManage() ? `<button class="btn ghost" onclick="addBill('${p.id}')">+ Bill</button>` : ""}<button class="btn" onclick="payParty('${p.id}')">Pay</button></div><div class="card">${rows.length ? rows.map((r) => `<div class="tx"><div class="row"><div><b>${esc(r.l)}</b><div class="mute">${fmtD(r.d)}</div></div><b class="${r.c}">${money(r.a)}</b></div>${r.id && isOwner() ? `<div style="text-align:right"><button class="link" style="color:var(--bad)" onclick="delBill('${r.id}')">Delete</button></div>` : ""}</div>`).join("") : '<div class="empty">No bills or payments yet.</div>'}</div>${isOwner() ? `<div style="text-align:center"><button class="link" style="color:var(--bad)" onclick="delParty('${p.id}')">Remove vendor</button></div>` : ""}`;
+  return `<div class="card sum">${seesAllEntries() ? `<div class="mute">${p.type} · To pay</div><div class="big">${money(b - d)}</div>` : `<div class="mute">${p.type} · You see only the payments you added.</div>`}<div class="three"><div><b>${money(b)}</b><div class="mute">Billed</div></div><div><b class="in">${money(d)}</b><div class="mute">${seesAllEntries() ? "Paid" : "Paid by you"}</div></div></div></div><div class="acts">${canManage() ? `<button class="btn ghost" onclick="addBill('${p.id}')">+ Bill</button>` : ""}<button class="btn" onclick="payParty('${p.id}')">Pay</button></div><div class="card">${rows.length ? rows.map((r) => `<div class="tx"><div class="row"><div><b>${esc(r.l)}</b><div class="mute">${fmtD(r.d)}</div></div><b class="${r.c}">${money(r.a)}</b></div>${r.id && isOwner() ? `<div style="text-align:right"><button class="link" style="color:var(--bad)" onclick="delBill('${r.id}')">Delete</button></div>` : ""}</div>`).join("") : '<div class="empty">No bills or payments yet.</div>'}</div>${isOwner() ? `<div style="text-align:center"><button class="link" style="color:var(--bad)" onclick="delParty('${p.id}')">Remove vendor</button></div>` : ""}`;
 }
 
 function addParty() {
@@ -193,8 +193,8 @@ function paySheet(title, to) {
   const txId = Storage.newId();
   formSheet(
     title,
-    `<label>Amount</label><input id="f1" inputmode="decimal"><label>From project</label><select id="f2">${L.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select><label>Payment mode</label><select id="f3">${MODES.map((m) => `<option>${m}</option>`).join("")}</select><label>Note</label><input id="f4"><label>Date</label><input id="f5" type="date" value="${today()}">`,
-    isAdmin() ? "Pay" : "Send for approval",
+    `<label>Amount</label><input id="f1" inputmode="decimal"><label>From project</label><select id="f2">${L.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select><label>Payment mode</label><select id="f3">${MODES.map((m) => `<option>${m}</option>`).join("")}</select><label>Note</label><input id="f4"><label>Date</label><input id="f5" type="date" value="${today()}">${ownLimit() > 0 && ownLimit() < Infinity ? `<div class="mute">Payments above ${money(ownLimit())} wait for approval.</div>` : ""}`,
+    ownLimit() > 0 ? "Pay" : "Send for approval",
     async () => {
       const a = ev($("f1").value);
       if (!(a > 0)) return $("f1").focus();
@@ -212,8 +212,11 @@ function paySheet(title, to) {
           ":" +
           String(n.getMinutes()).padStart(2, "0"),
       };
-      if (await onServer(() => Storage.addTransaction(txId, t, isAdmin())))
+      const direct = t.amt <= ownLimit();
+      if (await onServer(() => Storage.addTransaction(txId, t, direct))) {
         closeSheet();
+        if (!direct) toast("Sent for approval.");
+      }
     },
   );
 }

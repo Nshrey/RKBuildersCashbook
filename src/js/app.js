@@ -125,6 +125,7 @@ function restoreRoute(st) {
 }
 
 function go(t) {
+  if (t === "activity") ACT.rows = null; // opening it always shows the latest
   V.tab = t;
   V.acc = null;
   V.party = null;
@@ -133,68 +134,6 @@ function go(t) {
   pushRoute();
   render();
   window.scrollTo(0, 0);
-}
-
-async function auditSheet() {
-  openSheet(`<div class="mute">Loading activity…</div>`, null);
-  let rows;
-  try {
-    rows = await Storage.auditLog(200);
-  } catch (e) {
-    closeSheet();
-    return toast("The activity history couldn't be loaded.");
-  }
-  openSheet(
-    `<h2 style="margin-top:0">Activity history</h2><p class="mute">The latest ${rows.length} changes by anyone on the team, newest first.</p>${rows.map(auditRow).join("") || '<div class="empty">No changes recorded yet.</div>'}<div class="acts"><button class="btn ghost" onclick="closeSheet()">Close</button></div>`,
-    null,
-  );
-}
-
-function auditRow(x) {
-  const KIND = {
-    transactions: "Entry",
-    projects: "Project",
-    users: "Team member",
-    change_requests: "Change request",
-    sources: "Source",
-    parties: "Vendor",
-    bills: "Bill",
-    workers: "Worker",
-    attendance: "Attendance",
-    materials: "Material",
-    stock_moves: "Stock movement",
-    firms: "Firm",
-    settings: "Settings",
-  };
-  const DID = { create: "added", update: "changed", delete: "deleted" };
-  const now = x.after || x.before;
-  const about =
-    now.amount_paise !== undefined
-      ? `${now.type === "in" ? "Cash In " : now.type === "out" ? "Cash Out " : ""}${money(now.amount_paise / 100)}${now.note ? " · " + now.note : ""}`
-      : now.name || "";
-  const value = (k, v) => {
-    if (k.endsWith("_paise")) return money(v / 100);
-    const known = [S.accounts, S.team, S.parties, S.labour, S.sources].flat();
-    const one = (id) => known.find((r) => r.id === id)?.name || id;
-    if (Array.isArray(v)) return v.map(one).join(", ") || "none";
-    if (v && typeof v === "object") return JSON.stringify(v);
-    return String(one(v) || "none");
-  };
-  const changes =
-    x.action === "update"
-      ? Object.keys(x.after)
-          .filter(
-            (k) =>
-              !["updated", "decided_at"].includes(k) &&
-              JSON.stringify(x.before[k]) !== JSON.stringify(x.after[k]),
-          )
-          .map(
-            (k) =>
-              `<div class="mute">${esc(k.replace(/_paise$/, "").replace(/_/g, " "))}: ${esc(value(k, x.before[k]))} → ${esc(value(k, x.after[k]))}</div>`,
-          )
-          .join("")
-      : "";
-  return `<div class="tx"><div class="row"><b>${KIND[x.collection] || esc(x.collection)} ${DID[x.action]}</b><span class="mute">${new Date(x.at).toLocaleString()}</span></div><div>${esc(about)}</div>${changes}<div class="mute">by ${esc(x.who)}</div></div>`;
 }
 
 function render() {
@@ -212,6 +151,8 @@ function render() {
   }
   if (firmsOnly()) V.tab = "firms";
   else if (V.tab === "firms" && !S.superAdmin) V.tab = "home";
+  // Projects is open to everyone, so that is where they land instead.
+  if (!firmsOnly() && !canOpen(V.tab)) V.tab = "acc";
   const t = V.tab;
   if (t === "acc" && V.acc && !S.accounts.find((a) => a.id === V.acc))
     V.acc = null;
@@ -231,6 +172,7 @@ function render() {
     team: "Team",
     mat: "Material stock",
     firms: "Firms",
+    activity: "Activity log",
   };
   const M = {
     home: homeView,
@@ -248,6 +190,7 @@ function render() {
     team: teamView,
     mat: matView,
     firms: firmsView,
+    activity: activityView,
   };
   const back =
     t === "home"
@@ -283,7 +226,7 @@ function render() {
         </div>
         <div class="header-actions">
           <button class="icon-button theme-button" onclick="toggleWorkspaceTheme()" aria-label="Switch colour theme" title="Switch colour theme">${rkIcon(S.theme === "dark" ? "Sun" : "Moon")}</button>
-          ${isOwner() ? `<button class="icon-button" onclick="auditSheet()" title="Activity" aria-label="Activity history">${rkIcon("History")}</button>` : ""}
+          ${isOwner() ? `<button class="icon-button" onclick="go('activity')" title="Activity log" aria-label="Activity log">${rkIcon("History")}</button>` : ""}
           <button class="profile-button" onclick="settingsSheet()" aria-label="Account settings"><span class="avatar">${esc(initials(S.name))}</span><span class="profile-text"><b>${esc(S.name || "Account")}</b><small>${esc(roleLabel())}</small></span>${rkIcon("ChevronDown")}</button>
         </div>
       </header>
@@ -314,19 +257,19 @@ function sidebarView(t) {
     ...(S.superAdmin ? [firms] : []),
     ["Workspace", [["home","Overview","LayoutDashboard"],["projectdash","Project dashboard","ChartColumn"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck",visiblePending()]]],
     ["Site operations", [["party","Vendors","Handshake"],["lab","Labour","HardHat"],["mat","Materials","Package"],["team","Team","Users"]]],
-    ["Finance & tools", [["src","Sources","Wallet"],["reports","Reports","ChartNoAxesCombined"],["tools","Tools","Calculator"]]]
-  ];
+    ["Finance & tools", [["src","Sources","Wallet"],["reports","Reports","ChartNoAxesCombined"],["tools","Tools","Calculator"],["activity","Activity log","History"]]]
+  ].map(([label,items]) => [label,items.filter(([id])=>id==="firms"||canOpen(id))]).filter(([,items]) => items.length);
   const active = ["calc","meas"].includes(t) ? "tools" : t;
   return `<button class="nav-scrim" onclick="toggleNav(false)" aria-label="Close navigation"></button><aside class="sidebar" aria-label="Main navigation">
     <button class="brand" onclick="go('home')"><span class="brand-mark">${rkIcon("Building2")}</span><span><strong title="${esc(S.bizName)}">${esc(S.bizName || CONFIG.appName)}</strong><small>${esc(firmsOnly() ? "Super Admin" : CONFIG.appName)}</small></span></button>
     <div class="sidebar-links">${groups.map(([label,items]) => `<div class="nav-group"><div class="nav-label">${label}</div>${items.map(([id,n,icon,count])=>navItem(id,n,icon,active,count)).join("")}</div>`).join("")}</div>
-    <div class="sidebar-footer">${firmsOnly() ? "" : `<button class="nav-item" onclick="dataSheet()">${rkIcon("Download")}<span>Export data</span></button>`}<button class="nav-item" onclick="settingsSheet()">${rkIcon("Settings")}<span>Settings</span></button><div class="sidebar-user"><span class="avatar">${esc(initials(S.name))}</span><div><strong>${esc(S.name || "Account")}</strong><small>${esc(roleLabel())}</small></div><button class="icon-button" onclick="logOut()" aria-label="Log out" title="Log out">${rkIcon("LogOut")}</button></div></div>
+    <div class="sidebar-footer">${firmsOnly() || !canSee("reports") ? "" : `<button class="nav-item" onclick="dataSheet()">${rkIcon("Download")}<span>Export data</span></button>`}<button class="nav-item" onclick="settingsSheet()">${rkIcon("Settings")}<span>Settings</span></button><div class="sidebar-user"><span class="avatar">${esc(initials(S.name))}</span><div><strong>${esc(S.name || "Account")}</strong><small>${esc(roleLabel())}</small></div><button class="icon-button" onclick="logOut()" aria-label="Log out" title="Log out">${rkIcon("LogOut")}</button></div></div>
   </aside>`;
 }
 
 function mobileNav(t) {
   if (firmsOnly()) return "";
-  return `<div class="mobile-tabs" aria-label="Quick navigation">${[["home","Overview","LayoutDashboard"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck"]].map(([id,l,i])=>navItem(id,l,i,t)).join("")}<button class="nav-item" onclick="toggleNav()" aria-label="More navigation">${rkIcon("Menu")}<span>More</span></button></div>`;
+  return `<div class="mobile-tabs" aria-label="Quick navigation">${[["home","Overview","LayoutDashboard"],["acc","Projects","Building2"],["hist","Payments","ArrowLeftRight"],["req","Approvals","ClipboardCheck"]].filter(([id])=>canOpen(id)).map(([id,l,i])=>navItem(id,l,i,t)).join("")}<button class="nav-item" onclick="toggleNav()" aria-label="More navigation">${rkIcon("Menu")}<span>More</span></button></div>`;
 }
 
 function toggleNav(force) {

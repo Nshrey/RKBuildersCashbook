@@ -40,10 +40,10 @@ function teamView() {
     S.team
       .map(
         (m) =>
-          `<div class="card" ${isOwner() ? `onclick="editMember('${m.id}')" style="cursor:pointer"` : ""}><div class="row"><div><b>${esc(m.name)}</b><div class="mute">${RL[m.role]} · ${esc(m.phone)}${m.active ? "" : " · Deactivated"}</div></div>${m.id === S.me ? '<span class="tag">you</span>' : ""}</div></div>`,
+          `<div class="card" ${isOwner() ? `onclick="editMember('${m.id}')" style="cursor:pointer"` : ""}><div class="row"><div><b>${esc(m.name)}</b><div class="mute">${RL[m.role]} · ${esc(m.phone)}${m.active ? "" : " · Deactivated"}</div></div>${m.id === S.me ? '<span class="tag">you</span>' : ""}</div>${isOwner() && m.role !== "admin" ? `${accessSummary(m)}<button class="btn ghost sm" style="margin-top:10px" onclick="event.stopPropagation();accessSheet('${m.id}')">Access and limits</button>` : ""}</div>`,
       )
       .join("") +
-    `<div class="mute" style="margin:10px 4px"><b>Admin</b> does everything. <b>Accountant</b> approves and edits entries directly. <b>Manager</b> adds projects and entries. <b>Staff</b> adds entries only. Entries by managers and staff wait for approval.</div>${isOwner() ? `<button class="btn fab" onclick="editMember()">+ New member</button>` : ""}`
+    `<div class="mute" style="margin:10px 4px"><b>Admin</b> does everything. <b>Accountant</b> works in every project and approves entries. <b>Manager</b> adds projects and entries. <b>Staff</b> adds entries only. ${isOwner() ? "Use <b>Access and limits</b> to choose what each person sees, and up to what amount they need no approval or can approve others." : ""}</div>${isOwner() ? `<button class="btn fab" onclick="editMember()">+ New member</button>` : ""}`
   );
 }
 
@@ -89,7 +89,11 @@ function editMember(id) {
             await Storage.changeProjectMembers(a.id, [], [person]);
         }
       });
-      if (saved) closeSheet();
+      if (!saved) return;
+      closeSheet();
+      // A new person, or a new role, starts with the usual access for that role.
+      if (!own && d.role !== "admin" && d.role !== m?.role)
+        accessSheet(m ? m.id : newId);
     },
   );
   showMemberProjects();

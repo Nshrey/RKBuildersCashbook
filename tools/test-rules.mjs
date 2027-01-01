@@ -348,6 +348,8 @@ async function main() {
   r = await file("DELETE", path, A);
   check("a leftover photo can be cleaned up", r.ok && !(await sign("server")).ok, r);
 
+  await access(firm, siteA, siteB, { party, worker });
+
   // ---- people ----
   for (const [name, values] of [["role", { role: "admin" }], ["phone", { phone: "9999999999" }]]) {
     r = await change("users", staff.id, ST, values);
@@ -414,6 +416,165 @@ async function main() {
   check("a deactivated person sees nothing at all", !seen.length, { status: "", data: seen });
   r = await add("transactions", fresh.data.access_token, entry(staff));
   check("and can't add anything", !r.ok, r);
+}
+
+// ---- sections, approval limits ----
+async function access({ admin, accountant, manager, staff }, siteA, siteB, { party, worker }) {
+  const A = admin.token, AC = accountant.token, M = manager.token, ST = staff.token;
+  const set = (who, values) => must(change("users", who.id, A, values));
+  const entry = (who, amount, extra = {}) => ({
+    project: siteA.id, type: "out", amount_paise: amount, date: "2026-12-26", mode: "Cash",
+    status: "pending", created_by: who.id, ...extra,
+  });
+  const ids = async (table, who) => (await list(table, who, "limit=1000")).data.map((x) => x.id);
+  let r;
+
+  await must(rpc("change_project_members", A, { project_id: siteA.id, add_ids: [manager.id, staff.id], remove_ids: [] }));
+
+  // Usual access for each role, and who can change it.
+  r = await get("users", staff.id);
+  check("new staff start without overview and reports, and need approval",
+    r.hidden.join() === "overview,reports" && r.own_limit_paise === 0 && r.approve_limit_paise === 0, { status: "", data: r });
+  r = await get("users", accountant.id);
+  check("a new accountant sees everything and has no limit", !r.hidden.length && r.own_limit_paise === null && r.approve_limit_paise === null);
+  for (const values of [{ hidden: [] }, { own_limit_paise: null }, { approve_limit_paise: 500000 }]) {
+    r = await change("users", staff.id, ST, values);
+    check(`staff can't change their own ${Object.keys(values)[0]}`, !r.ok, r);
+    r = await change("users", staff.id, AC, values);
+    check(`and an accountant can't either`, !r.ok, r);
+  }
+  r = await change("users", staff.id, A, { hidden: ["everything"] });
+  check("only real sections can be switched off", !r.ok, r);
+
+  // Overview: other people's entries.
+  const theirs = await must(add("transactions", A, entry(admin, 700, { status: "approved", party: party.id })));
+  const own = await must(add("transactions", ST, entry(staff, 800)));
+  let seen = await ids("transactions", ST);
+  check("without the overview, staff see only the entries they added", seen.includes(own.id) && !seen.includes(theirs.id));
+  check("and really only those", (await list("transactions", ST)).data.every((x) => x.created_by === staff.id));
+  r = await add("change_requests", ST, { transaction: theirs.id, action: "delete", requested_by: staff.id, status: "pending" });
+  check("they can't ask to change an entry they can't see", !r.ok, r);
+  await set(staff, { hidden: [] });
+  check("with it, they see their project's entries", (await ids("transactions", ST)).includes(theirs.id));
+
+  // Sections.
+  for (const [section, tables] of [["vendors", ["parties", "bills"]], ["labour", ["workers", "attendance"]], ["materials", ["materials", "stock_moves"]], ["sources", ["sources"]]]) {
+    await must(add("sources", A, { name: "S " + section }));
+    const material = await must(add("materials", A, { name: "M " + section, unit: "bags" }));
+    await must(add("stock_moves", A, { material: material.id, project: siteA.id, kind: "in", qty: 1, date: "2026-12-26", created_by: admin.id }));
+    for (const t of tables) check(`${t} can be seen with ${section} on`, (await ids(t, M)).length > 0);
+    await set(manager, { hidden: [section] });
+    for (const t of tables) check(`${t} can't be seen with ${section} off`, (await ids(t, M)).length === 0);
+  }
+  r = await add("sources", M, { name: "x" });
+  check("or added to", !r.ok, r);
+  await set(manager, { hidden: ["vendors", "labour"] });
+  r = await add("parties", M, { name: "x", type: "Other" });
+  check("a manager without vendors can't add one", !r.ok, r);
+  r = await change("workers", worker.id, M, { name: "x" });
+  check("or change a worker without labour", !r.ok, r);
+  await set(accountant, { hidden: ["labour"] });
+  check("sections work for an accountant too", (await ids("workers", AC)).length === 0);
+  await set(accountant, { hidden: [] });
+  await set(admin, { hidden: ["labour", "vendors"], own_limit_paise: 0, approve_limit_paise: 0 });
+  check("the admin can't be locked out", (await ids("workers", A)).length > 0
+    && (await add("transactions", A, entry(admin, 99999999, { status: "approved" }))).ok);
+  await set(manager, { hidden: [] });
+
+  // Own entries up to 5,000 without approval.
+  await set(staff, { own_limit_paise: 500000 });
+  r = await add("transactions", ST, entry(staff, 500000, { status: "approved" }));
+  check("an own entry at the limit goes straight in, stamped as theirs", r.ok && r.row.decided_by === staff.id, r);
+  const straight = r.row;
+  r = await add("transactions", ST, entry(staff, 500001, { status: "approved" }));
+  check("one paisa more doesn't", !r.ok, r);
+  r = await add("transactions", ST, entry(staff, 500001));
+  check("but it can wait for approval", r.ok, r);
+  const over = r.row;
+  r = await change("transactions", over.id, ST, { status: "approved" });
+  check("they can't approve it themselves", !r.ok, r);
+  r = await change("transactions", over.id, ST, { amount_paise: 100 });
+  check("or shrink it first", !r.ok, r);
+  r = await change("transactions", straight.id, ST, { amount_paise: 400000 });
+  check("they can change their own entry within the limit", r.ok, r);
+  r = await change("transactions", straight.id, ST, { amount_paise: 600000 });
+  check("but not past it", !r.ok, r);
+  r = await change("transactions", straight.id, ST, { project: siteB.id });
+  check("or into a project they're not on", !r.ok, r);
+  r = await add("transactions", ST, entry(staff, 100, { project: siteB.id, status: "approved" }));
+  check("the limit doesn't open other projects", !r.ok, r);
+  r = await change("transactions", theirs.id, ST, { note: "x" });
+  check("or other people's entries", !r.ok, r);
+  r = await change("transactions", over.id, ST, { created_by: admin.id });
+  check("an entry can't be passed off as someone else's", !r.ok, r);
+
+  // Approving others up to 5,000.
+  await set(manager, { approve_limit_paise: 500000, hidden: ["overview"] });
+  check("an approver sees the entries in their projects even without the overview", (await ids("transactions", M)).includes(over.id));
+  const small = await must(add("transactions", ST, entry(staff, 500000)));
+  r = await change("transactions", small.id, M, { status: "approved" });
+  check("someone with a limit can approve up to it", r.ok && r.row.decided_by === manager.id, r);
+  r = await change("transactions", over.id, M, { status: "approved" });
+  check("not above it", !r.ok, r);
+  r = await change("transactions", over.id, M, { status: "rejected" });
+  check("and not reject above it", !r.ok, r);
+  r = await change("transactions", over.id, M, { status: "approved", amount_paise: 500000 });
+  check("not even by lowering the amount", !r.ok, r);
+  const mine = await must(add("transactions", M, entry(manager, 100)));
+  r = await change("transactions", mine.id, M, { status: "approved" });
+  check("nobody approves their own entry through the limit for others", !r.ok, r);
+  r = await remove("transactions", mine.id, M);
+  check("or deletes it", !r.ok, r);
+  const elsewhere = await must(add("transactions", A, entry(admin, 100, { project: siteB.id })));
+  r = await change("transactions", elsewhere.id, M, { status: "approved" });
+  check("or approves in a project they're not on", !r.ok, r);
+
+  // Change requests.
+  const ask = (who, transaction, proposed) => must(add("change_requests", who.token, {
+    transaction, action: proposed ? "edit" : "delete", requested_by: who.id, status: "pending", ...(proposed ? { proposed } : {}) }));
+  await set(staff, { own_limit_paise: 0 });
+  let q = await ask(staff, small.id, { amount_paise: 500001 });
+  check("an approver sees the request", (await ids("change_requests", M)).includes(q.id));
+  r = await change("change_requests", q.id, M, { status: "approved" });
+  check("a request to go above the limit needs someone higher", !r.ok && (await get("transactions", small.id)).amount_paise === 500000, r);
+  r = await change("change_requests", q.id, AC, { status: "approved" });
+  check("such as the accountant", r.ok && (await get("transactions", small.id)).amount_paise === 500001, r);
+  q = await ask(staff, small.id, { amount_paise: 100 });
+  r = await change("change_requests", q.id, M, { status: "approved" });
+  check("lowering an amount that is above the limit does too", !r.ok, r);
+  await must(change("change_requests", q.id, A, { status: "approved" }));
+  q = await ask(staff, small.id, { project: siteB.id });
+  r = await change("change_requests", q.id, M, { status: "approved" });
+  check("a request can't move an entry to a project the approver isn't on", !r.ok, r);
+  await must(change("change_requests", q.id, A, { status: "declined" }));
+  q = await ask(staff, small.id, { note: "fixed" });
+  r = await change("change_requests", q.id, M, { status: "approved" });
+  check("a request within the limit is approved", r.ok && (await get("transactions", small.id)).note === "fixed", r);
+  q = await ask(manager, mine.id, { note: "x" });
+  r = await change("change_requests", q.id, M, { status: "approved" });
+  check("nobody approves their own request through it", !r.ok, r);
+  q = await ask(staff, mine.id, { note: "x" });
+  r = await change("change_requests", q.id, M, { status: "approved" });
+  check("or someone else's request about their own entry", !r.ok, r);
+
+  // An accountant with a limit, and the admin above them.
+  await set(accountant, { approve_limit_paise: 500000, own_limit_paise: 0 });
+  r = await change("transactions", over.id, AC, { status: "approved" });
+  check("an accountant can be given a limit", !r.ok, r);
+  r = await add("transactions", AC, entry(accountant, 100, { status: "approved" }));
+  check("and can be made to ask for approval", !r.ok, r);
+  r = await change("transactions", over.id, A, { status: "approved" });
+  check("the admin approves what's above", r.ok && r.row.decided_by === admin.id, r);
+  const log = await history(accountant.id);
+  check("a change of limits is logged", log.at(-1).user === admin.id && log.at(-1).before.approve_limit_paise === null && log.at(-1).after.approve_limit_paise === 500000);
+
+  // Changing the role.
+  await set(accountant, { role: "staff" });
+  r = await get("users", accountant.id);
+  check("a new role starts with that role's usual access", r.own_limit_paise === 0 && r.approve_limit_paise === 0 && r.hidden.length === 2, { status: "", data: r });
+  await set(accountant, { role: "accountant" });
+  await set(admin, { hidden: [], own_limit_paise: null, approve_limit_paise: null });
+  await set(manager, { hidden: [], approve_limit_paise: 0 });
 }
 
 // ---- firms can't reach each other ----

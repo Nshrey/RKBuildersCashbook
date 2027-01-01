@@ -267,9 +267,10 @@ function workerView(l) {
     waiting = payments.filter((t) => t.status === "pending").length;
   // Managers and staff only see payments from their own projects, so a balance worked
   // out from those could be too high.
-  const balance = isAdmin()
+  const allPayments = isAdmin() && seesAllEntries();
+  const balance = allPayments
     ? `<div class="mute">${due < 0 ? "Paid in advance" : "Pending payment"}</div><div class="big">${money(Math.abs(due))}</div>`
-    : `<div class="mute">You see payments from your own projects only. Ask the admin for the pending amount.</div>`;
+    : `<div class="mute">You see payments from your own ${seesAllEntries() ? "projects" : "entries"} only. Ask the admin for the pending amount.</div>`;
   const days = markedDays(l.id, range)
     .reverse()
     .map((d) => {
@@ -283,5 +284,5 @@ function workerView(l) {
       return `<div class="tx"><div class="row"><div><b>${t.type === "out" ? "Paid" : "Returned"}${t.mode ? " · " + esc(t.mode) : ""}${t.status === "pending" ? " (pending approval)" : ""}</b><div class="mute">${[fmtD(t.date), project?.name, t.note].filter(Boolean).map(esc).join(" · ")}</div></div><b class="${t.type === "out" ? "in" : "out"}">${money(t.amt)}</b></div></div>`;
     })
     .join("");
-  return `<div class="card sum"><div class="mute">${money(l.rate)} a day${l.active ? "" : " · removed"}</div>${balance}<div class="three"><div><b>${money(earned)}</b><div class="mute">Earned so far</div></div><div><b class="in">${money(paid)}</b><div class="mute">${isAdmin() ? "Paid so far" : "Paid from your projects"}</div></div></div>${waiting ? `<div class="mute">${plural(waiting, "payment")} waiting for approval, not counted yet.</div>` : ""}</div><div class="acts"><button class="btn" onclick="payWorker('${l.id}')">Pay</button></div><div class="card" style="margin-top:12px">${periodPicker("RECORD", RECORD)}</div>${labTotalsCard(labTotals([l], range))}<h2>Attendance</h2><div class="card">${days || '<div class="empty">No attendance in this period.</div>'}</div><h2>Payments</h2><div class="card">${paidRows || '<div class="empty">No payments in this period.</div>'}</div>${isAdmin() && l.active ? `<div style="text-align:center"><button class="link" style="color:var(--bad)" onclick="delLab('${l.id}')">Remove worker</button></div>` : ""}`;
+  return `<div class="card sum"><div class="mute">${money(l.rate)} a day${l.active ? "" : " · removed"}</div>${balance}<div class="three"><div><b>${money(earned)}</b><div class="mute">Earned so far</div></div><div><b class="in">${money(paid)}</b><div class="mute">${allPayments ? "Paid so far" : seesAllEntries() ? "Paid from your projects" : "Paid by you"}</div></div></div>${waiting ? `<div class="mute">${plural(waiting, "payment")} waiting for approval, not counted yet.</div>` : ""}</div><div class="acts"><button class="btn" onclick="payWorker('${l.id}')">Pay</button></div><div class="card" style="margin-top:12px">${periodPicker("RECORD", RECORD)}</div>${labTotalsCard(labTotals([l], range))}<h2>Attendance</h2><div class="card">${days || '<div class="empty">No attendance in this period.</div>'}</div><h2>Payments</h2><div class="card">${paidRows || '<div class="empty">No payments in this period.</div>'}</div>${isAdmin() && l.active ? `<div style="text-align:center"><button class="link" style="color:var(--bad)" onclick="delLab('${l.id}')">Remove worker</button></div>` : ""}`;
 }

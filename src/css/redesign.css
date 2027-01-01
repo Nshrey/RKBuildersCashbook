@@ -1016,6 +1016,31 @@ p {
 .page-view > .empty {
   grid-column: 1/-1;
 }
+.activity-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.sheet h3 {
+  margin: 20px 0 6px;
+}
+.access-section {
+  justify-content: flex-start;
+  align-items: flex-start;
+  color: var(--ink);
+}
+.access-section input {
+  width: auto;
+}
+.access-section small {
+  display: block;
+  font-weight: 400;
+}
+@media (max-width: 899px) {
+  .activity-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .lab-periods {
   margin-bottom: 8px;
 }

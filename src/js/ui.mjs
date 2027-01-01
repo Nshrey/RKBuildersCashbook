@@ -175,7 +175,7 @@ function enhanceTable() {
             links.className="ledger-action-links";
             actions.append(links);
           }
-          if(isAdmin()) {
+          {
             const approvedActions=row?.querySelector(".acts");
             if(approvedActions && t.status==="pending") actions.append(approvedActions);
             else if(approvedActions) {

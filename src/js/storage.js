@@ -80,6 +80,8 @@ const Storage = (() => {
   // An empty choice is "" in the app and null on the server.
   const toRef = (id) => id || null;
   const fromRef = (id) => id || "";
+  // Approval limits: empty on the server means any amount.
+  const limit = (v) => (v === null ? Infinity : v / 100);
   const userName = (id) => cache.users.get(id)?.name || "Unknown";
 
   // App field -> [server field, app value to server value, server value to app value]
@@ -119,6 +121,7 @@ const Storage = (() => {
       ...txFromServer(r),
       photo: r.bill_photo || "",
       by: userName(r.created_by),
+      byId: r.created_by,
       status: r.status === "approved" ? "ok" : r.status,
       decidedBy: r.decided_by ? userName(r.decided_by) : "",
       decidedAt: r.decided_at,
@@ -149,6 +152,9 @@ const Storage = (() => {
           role: u.role,
           phone: u.phone,
           active: u.active,
+          hidden: u.hidden || [],
+          own: limit(u.own_limit_paise),
+          approve: limit(u.approve_limit_paise),
           // Admin and Accountant see every project, so they have no list.
           projectIds: ["admin", "accountant"].includes(u.role)
             ? undefined
@@ -166,6 +172,7 @@ const Storage = (() => {
           action: r.action,
           data: txFromServer(r.proposed || {}),
           who: userName(r.requested_by),
+          whoId: r.requested_by,
           date: day(r.created),
         })),
       bills: all("bills").map((b) => ({
@@ -561,6 +568,12 @@ const Storage = (() => {
       keep("users", await team({ action: "update", id, ...login }));
     await update("users", id, data);
   }
+  const setAccess = (id, { hidden, own, approve }) =>
+    update("users", id, {
+      hidden,
+      own_limit_paise: own === Infinity ? null : paise(own),
+      approve_limit_paise: approve === Infinity ? null : paise(approve),
+    });
   const renameMe = (name) => update("users", me, { name });
   const renameFirm = (name) =>
     update("firms", cache.firms.keys().next().value, { name });
@@ -658,15 +671,26 @@ const Storage = (() => {
       reader.readAsDataURL(blob);
     });
   }
-  async function auditLog(count) {
-    const rows = await call(() =>
-      sb
-        .from("audit_log")
-        .select()
-        .order("id", { ascending: false })
-        .limit(count),
-    );
+  // Newest first. before: the id of the last one already shown; from and to: days.
+  async function auditLog({ count, before, who, what, from, to }) {
+    const rows = await call(() => {
+      let q = sb.from("audit_log").select();
+      if (before) q = q.lt("id", before);
+      if (who) q = q.eq("user", who);
+      if (what === "decisions")
+        q = q
+          .in("collection_name", ["transactions", "change_requests"])
+          .eq("action", "update")
+          .eq("before->>status", "pending")
+          .neq("after->>status", "pending");
+      else if (what) q = q.eq("collection_name", what);
+      // The whole day, in the time zone of this phone or computer.
+      if (from) q = q.gte("created", new Date(from + "T00:00:00").toISOString());
+      if (to) q = q.lte("created", new Date(to + "T23:59:59.999").toISOString());
+      return q.order("id", { ascending: false }).limit(count);
+    });
     return rows.map((r) => ({
+      id: r.id,
       at: r.created,
       who: r.user ? userName(r.user) : "Super Admin",
       collection: r.collection_name,
@@ -730,6 +754,7 @@ const Storage = (() => {
     deleteStockMove,
     addMember,
     updateMember,
+    setAccess,
     renameMe,
     renameFirm,
     addFirm,

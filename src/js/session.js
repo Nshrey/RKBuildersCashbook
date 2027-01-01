@@ -52,6 +52,7 @@ function logOut() {
   Storage.logout();
   closeSheet();
   $("box").innerHTML = "";
+  Object.assign(ACT, { rows: null, who: "", what: "", from: "", to: "" });
   Object.assign(V, { tab: "home", acc: null, party: null, mat: null, worker: null });
   Object.assign(S, Storage.snapshot(), { me: "", role: "", name: "" });
   show("login");

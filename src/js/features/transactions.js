@@ -5,13 +5,14 @@ function delTx(id) {
   const t = S.tx.find((x) => x.id === id);
   if (!t || !canAccessProject(t.acc))
     return toast("You are not assigned to this project.");
-  const reqId = Storage.newId();
+  const reqId = Storage.newId(),
+    direct = mayDecide(t);
   openSheet(
-    `<h2 style="margin-top:0">Delete this entry?</h2><div class="mute">${isAdmin() ? "This can’t be undone." : "The admin has to approve this before it is removed."}</div><div class="acts"><button class="btn ghost" onclick="closeSheet()">Keep it</button><button class="btn bad" onclick="S._cb()">${isAdmin() ? "Delete" : "Ask admin"}</button></div>`,
+    `<h2 style="margin-top:0">Delete this entry?</h2><div class="mute">${direct ? "This can’t be undone." : "This has to be approved before it is removed."}</div><div class="acts"><button class="btn ghost" onclick="closeSheet()">Keep it</button><button class="btn bad" onclick="S._cb()">${direct ? "Delete" : "Ask for approval"}</button></div>`,
     async () => {
       if (
         await onServer(() =>
-          isAdmin()
+          direct
             ? Storage.deleteTransaction(id)
             : Storage.requestDelete(reqId, id),
         )
@@ -87,13 +88,14 @@ function editTx(id) {
   const cats = [...new Set(S.tx.map((x) => x.cat).filter(Boolean))];
   const srcs =
     `<option value="">No source</option>` +
+    unseenOption(t?.src, S.sources) +
     S.sources
       .map(
         (s) =>
           `<option value="${s.id}" ${t && t.src === s.id ? "selected" : ""}>${esc(s.name)}</option>`,
       )
       .join("");
-  const staffEdit = t && !isAdmin();
+  const staffEdit = t && !mayDecide(t);
   openSheet(
     `<div class="ebar"><button class="link" style="font-size:26px" onclick="closeSheet()" aria-label="Back">←</button><h2 id="etitle" style="margin:0"></h2></div>
   <div class="card"><div class="pills"><button class="pill" id="pin" onclick="setT('in')">Cash In</button><button class="pill" id="pout" onclick="setT('out')">Cash Out</button></div>
@@ -103,7 +105,7 @@ function editTx(id) {
   <label>Description / Category</label><select id="f7pick" onchange="setCatFromList(this.value)"><option value="">Choose a category…</option>${[...new Set([...DC(), ...cats, ...(t && t.cat ? [t.cat] : [])])].map((c) => `<option value="${esc(c)}" ${t && t.cat === c ? "selected" : ""}>${esc(c)}</option>`).join("")}<option value="__custom__">＋ Enter a different category</option></select><input id="f7" value="${esc(t ? t.cat : "")}" placeholder="Selected category or type your own" autocomplete="off" style="margin-top:8px">
   ${bizFields(t)}<label>Source (optional)</label><select id="f4">${srcs}</select>
   ${staffEdit ? "" : `<label>Bill photo (optional)</label><div class="row" style="justify-content:flex-start"><button class="btn ghost sm" onclick="$('pfile').click()">Add photo</button><input type="file" id="pfile" accept="image/*" hidden onchange="pickPhoto(this.files[0])"><img id="pprev" alt="Bill" style="height:56px;border-radius:8px;display:none"><button class="link" id="prm" onclick="setPhoto('')" style="${E.photo ? "" : "display:none"}">Remove</button></div>`}</div>
-  ${staffEdit ? `<div class="mute">Staff can’t change entries directly. The admin will review this change.</div>` : ""}
+  ${!staffEdit && ownLimit() > 0 && ownLimit() < Infinity && !t ? `<div class="mute">Entries above ${money(ownLimit())} wait for approval.</div>` : ""}${staffEdit ? `<div class="mute">You can’t change this entry directly. Your change will be sent for approval.</div>` : ""}
   <div class="mute" id="emsg" style="text-align:center"></div>
   <div class="acts ebtns">${t ? `<button class="btn" onclick="doSave(false)">${staffEdit ? "Send for approval" : "Save"}</button>` : `<button class="btn ghost" onclick="doSave(false)">Save and exit</button><button class="btn" onclick="doSave(true)">Save and continue</button>`}</div>`,
     null,
@@ -150,10 +152,17 @@ async function doSave(cont) {
   };
   const t = E.t;
   let changed = true;
+  const direct = t ? mayDecide(t, amt) : amt <= ownLimit();
+  // A change request can't carry a photo, so don't drop it without saying so.
+  if (t && !direct && mayDecide(t) && E.photo !== (t.photo ? "keep" : "")) {
+    $("emsg").textContent =
+      "This amount needs approval. Save the bill photo first, then change the amount.";
+    return;
+  }
   $("emsg").textContent = "Saving…";
   const saved = await onServer(async () => {
-    if (!t) await Storage.addTransaction(E.id, { ...d, acc: V.acc }, isAdmin());
-    else if (isAdmin()) await Storage.updateTransaction(t.id, d);
+    if (!t) await Storage.addTransaction(E.id, { ...d, acc: V.acc }, direct);
+    else if (direct) await Storage.updateTransaction(t.id, d);
     else changed = await Storage.requestEdit(E.id, t, d);
   });
   if (!saved) {
@@ -169,13 +178,13 @@ async function doSave(cont) {
     ["f2", "f3", "f7", "f7pick"].forEach((i) => ($(i).value = ""));
     setPhoto("");
     $("acalc").textContent = "";
-    $("emsg").textContent = isAdmin()
+    $("emsg").textContent = direct
       ? "Saved. Add the next entry."
       : "Sent for approval. Add the next entry.";
     $("f2").focus();
   } else {
     closeSheet();
-    if (!isAdmin()) toast("Sent for approval.");
+    if (!direct) toast("Sent for approval.");
   }
 }
 
@@ -349,7 +358,7 @@ function ledgerTotalsHtml(entries) {
 }
 
 function ledgerSummary(entries) {
-  return `<div class="card sum ledger-summary"><div class="ledger-summary-caption">Approved totals for matching entries</div><div id="ledger-totals" aria-live="polite">${ledgerTotalsHtml(entries)}</div></div>`;
+  return `<div class="card sum ledger-summary"><div class="ledger-summary-caption">${seesAllEntries() ? "Approved totals for matching entries" : "Your own approved entries"}</div><div id="ledger-totals" aria-live="polite">${ledgerTotalsHtml(entries)}</div></div>`;
 }
 
 function updateLedgerTotals(entries) {
@@ -402,8 +411,14 @@ function setPayMode(mode) {
   }
 }
 
+// Keeps a vendor, worker or source that this person can't see when they save the entry.
+const unseenOption = (id, list, prefix = "") =>
+  id && !list.some((x) => x.id === id)
+    ? `<option value="${prefix}${id}" selected>Not visible to you</option>`
+    : "";
+
 function bizFields(t) {
-  const par = `<label>Paid to / received from</label><select id="f9"><option value="">Nobody</option>${S.parties.map((p) => `<option value="${p.id}" ${t && t.party === p.id ? "selected" : ""}>${esc(p.name)} (${p.type})</option>`).join("")}${S.labour
+  const par = `<label>Paid to / received from</label><select id="f9"><option value="">Nobody</option>${unseenOption(t?.party, S.parties)}${unseenOption(t?.worker, S.labour, "w:")}${S.parties.map((p) => `<option value="${p.id}" ${t && t.party === p.id ? "selected" : ""}>${esc(p.name)} (${p.type})</option>`).join("")}${S.labour
     .filter((l) => l.active || (t && t.worker === l.id))
     .map((l) => `<option value="w:${l.id}" ${t && t.worker === l.id ? "selected" : ""}>${esc(l.name)} (Labour)</option>`)
     .join("")}</select>`;
@@ -426,7 +441,7 @@ function txRow(t, sa) {
     a = S.accounts.find((x) => x.id === t.acc) || {},
     pt = payee(t),
     pd = t.status === "pending",
-    lock = p || (pd && !isAdmin());
+    lock = p || (pd && !mayDecide(t));
   const timeText = t.time
     ? new Date(`2000-01-01T${t.time}`).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : "Time not recorded";
@@ -445,7 +460,7 @@ function txRow(t, sa) {
     <div class="tx-main">
       <div class="tx-content"><b class="tx-title">${esc(title)}</b><div class="tx-meta"><span class="tx-time">${esc(timeText)}</span>${details.length ? `<span>${details.join(" · ")}</span>` : ""}</div>${status ? `<div class="tx-state">${status}</div>` : ""}</div>
       <div class="tx-end"><b class="${t.type} tx-amount">${t.type === "in" ? "+" : "−"}${money(t.amt)}</b>${links ? `<details class="tx-menu"><summary aria-label="Actions for ${esc(title)}" title="Transaction actions">⋯</summary><span class="tx-action-links" onclick="this.closest('details').open=false">${links}</span></details>` : ""}</div>
-    </div>${isAdmin() ? decisionButtons(t, p) : ""}</div>`;
+    </div>${decisionButtons(t, p)}</div>`;
 }
 
 // Keep only the selected transaction menu open, and support dismissal.
@@ -486,11 +501,11 @@ function copyTx(id) {
       const acc = $("copyProject").value;
       const saved = await onServer(async () => {
         const photo = t.photo ? await Storage.photoData(t.id) : "";
-        await Storage.addTransaction(newId, { ...t, acc, photo }, isAdmin());
+        await Storage.addTransaction(newId, { ...t, acc, photo }, t.amt <= ownLimit());
       });
       if (!saved) return;
       closeSheet();
-      toast(isAdmin() ? "Transaction copied." : "Copy sent for approval.");
+      toast(t.amt <= ownLimit() ? "Transaction copied." : "Copy sent for approval.");
     },
   );
 }
