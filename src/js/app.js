@@ -48,9 +48,34 @@ function passwordSheet() {
   );
 }
 
+// Chrome and Edge offer the install through this event. iPhones have no such event,
+// so Settings shows the steps there instead.
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+});
+window.addEventListener("appinstalled", () => (installPrompt = null));
+
+function installRow() {
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) return "";
+  if (installPrompt)
+    return `<div class="acts"><button class="btn ghost" onclick="installApp()">Install app</button></div>`;
+  if (/iPhone|iPad/.test(navigator.userAgent))
+    return `<p class="mute">To install the app: tap Share, then Add to Home Screen.</p>`;
+  return "";
+}
+
+async function installApp() {
+  const prompt = installPrompt;
+  installPrompt = null; // the browser allows each prompt only once
+  closeSheet();
+  if (prompt) await prompt.prompt();
+}
+
 function settingsSheet() {
   openSheet(
-    `<h2 style="margin-top:0">Settings</h2><div class="card"><b>${esc(S.name)}</b><div class="mute">${firmsOnly() ? "Runs the app for all firms" : `${roleLabel()} · ${esc(S.bizName)}`}</div></div><label>Theme</label><div class="seg" style="display:flex"><button style="flex:1" class="${S.theme !== "dark" ? "on" : ""}" onclick="setTheme('light')">Day</button><button style="flex:1" class="${S.theme === "dark" ? "on" : ""}" onclick="setTheme('dark')">Night</button></div><div class="acts">${firmsOnly() ? "" : `<button class="btn ghost" onclick="nameSheet()">Change your name</button>`}<button class="btn ghost" onclick="passwordSheet()">Change password</button></div>${isOwner() ? `<div class="acts"><button class="btn ghost" onclick="firmSheet()">Change firm name</button></div>` : ""}<div class="acts"><button class="btn bad" onclick="logOut()">Log out</button><button class="btn" onclick="closeSheet()">Done</button></div>`,
+    `<h2 style="margin-top:0">Settings</h2><div class="card"><b>${esc(S.name)}</b><div class="mute">${firmsOnly() ? "Runs the app for all firms" : `${roleLabel()} · ${esc(S.bizName)}`}</div></div><label>Theme</label><div class="seg" style="display:flex"><button style="flex:1" class="${S.theme !== "dark" ? "on" : ""}" onclick="setTheme('light')">Day</button><button style="flex:1" class="${S.theme === "dark" ? "on" : ""}" onclick="setTheme('dark')">Night</button></div><div class="acts">${firmsOnly() ? "" : `<button class="btn ghost" onclick="nameSheet()">Change your name</button>`}<button class="btn ghost" onclick="passwordSheet()">Change password</button></div>${isOwner() ? `<div class="acts"><button class="btn ghost" onclick="firmSheet()">Change firm name</button></div>` : ""}${installRow()}<div class="acts"><button class="btn bad" onclick="logOut()">Log out</button><button class="btn" onclick="closeSheet()">Done</button></div>`,
     null,
   );
 }
