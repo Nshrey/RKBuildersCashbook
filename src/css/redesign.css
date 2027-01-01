@@ -319,7 +319,23 @@ p {
 .main-area {
   min-width: 0;
   max-width: 100%;
-  padding: 0 30px 44px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 0 30px 24px;
+}
+.credits {
+  margin-top: auto;
+  padding-top: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 18px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.credits b {
+  font-weight: 600;
 }
 .workspace-header {
   display: flex;
@@ -418,8 +434,9 @@ p {
 }
 .page-view {
   padding-top: 21px;
+  width: 100%;
   max-width: 1500px;
-  margin: auto;
+  margin: 0 auto;
   min-width: 0;
 }
 .page-view > h2 {
@@ -1393,7 +1410,7 @@ label {
 }
 @media (min-width: 1600px) {
   .main-area {
-    padding: 0 44px 50px;
+    padding: 0 44px 24px;
   }
   .page-view {
     padding-top: 30px;

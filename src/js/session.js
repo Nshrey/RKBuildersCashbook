@@ -10,7 +10,7 @@ document.title = CONFIG.appName;
 
 function sessionView() {
   const card = (inside) =>
-    `<div class="auth-layout"><div class="auth-brand-panel"><div class="auth-brand"><span class="brand-mark">${rkIcon("Building2")}</span><strong>${esc(CONFIG.appName)}</strong></div><div class="auth-message"><h1>Manage your projects.<br>Know your numbers.</h1><p>Cash, projects and approvals for your firm</p></div><div class="auth-art" aria-hidden="true"><div></div><div></div><div></div><div></div></div></div><div class="login"><div class="auth-mobile-brand"><span class="brand-mark">${rkIcon("Building2")}</span> ${esc(CONFIG.appName)}</div><h1>${SESSION === "login" ? "Welcome back" : esc(CONFIG.appName)}</h1><p class="mute">${SESSION === "login" ? "Sign in to your workspace." : ""}</p><div class="card">${inside}</div></div></div>`;
+    `<div class="auth-layout"><div class="auth-brand-panel"><div class="auth-brand"><span class="brand-mark">${rkIcon("Building2")}</span><strong>${esc(CONFIG.appName)}</strong></div><div class="auth-message"><h1>Manage your projects.<br>Know your numbers.</h1><p>Cash, projects and approvals for your firm</p></div><div class="auth-art" aria-hidden="true"><div></div><div></div><div></div><div></div></div></div><div class="login"><div class="auth-mobile-brand"><span class="brand-mark">${rkIcon("Building2")}</span> ${esc(CONFIG.appName)}</div><h1>${SESSION === "login" ? "Welcome back" : esc(CONFIG.appName)}</h1><p class="mute">${SESSION === "login" ? "Sign in to your workspace." : ""}</p><div class="card">${inside}</div>${creditsView()}</div></div>`;
   if (SESSION === "starting") return card(`<div class="empty">Loading…</div>`);
   if (SESSION === "unreachable")
     return card(

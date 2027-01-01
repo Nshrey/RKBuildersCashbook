@@ -280,9 +280,14 @@ function render() {
         </div>
       </header>
       <div class="page-view" data-view="${t}" data-detail="${Boolean(detailed)}">${M[t]()}</div>
+      ${creditsView()}
     </main>${mobileNav(t)}`;
   if (t === "meas") measInit();
   window.RKUI?.enhanceView();
+}
+
+function creditsView() {
+  return `<footer class="credits"><span>Concept by <b>Rishav Jain</b></span><span>Designed by <b>Shrey</b></span></footer>`;
 }
 
 function rkIcon(name) {
