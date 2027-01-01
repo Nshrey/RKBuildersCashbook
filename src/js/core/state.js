@@ -19,6 +19,7 @@ let S = {
   bills: [],
   labour: [],
   att: {},
+  ot: {},
   mats: [],
   mm: [],
   superAdmin: false,
@@ -105,6 +106,11 @@ async function onServer(work) {
 }
 
 const srcName = (id) => (S.sources.find((s) => s.id === id) || {}).name;
+
+// Who an entry was paid to or received from: a vendor or a worker.
+const payee = (t) =>
+  S.parties.find((p) => p.id === t.party) ||
+  S.labour.find((l) => l.id === t.worker);
 
 const kindLabel = { site: "Site", person: "Other" };
 

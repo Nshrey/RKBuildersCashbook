@@ -176,32 +176,36 @@ function delBill(id) {
   );
 }
 
-function payParty(id) {
+const payParty = (id) =>
+  paySheet("Pay vendor", {
+    party: id,
+    cat:
+      {
+        Supplier: "Suppliers payment",
+        Contractor: "Contractor’s payment",
+      }[S.parties.find((p) => p.id === id).type] || "Other",
+  });
+
+// Pays a vendor or a worker. to: { party or worker, cat }
+function paySheet(title, to) {
   const L = acctsM();
   if (!L.length) return toast("Create or get access to a project first.");
   const txId = Storage.newId();
   formSheet(
-    "Pay vendor",
+    title,
     `<label>Amount</label><input id="f1" inputmode="decimal"><label>From project</label><select id="f2">${L.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select><label>Payment mode</label><select id="f3">${MODES.map((m) => `<option>${m}</option>`).join("")}</select><label>Note</label><input id="f4"><label>Date</label><input id="f5" type="date" value="${today()}">`,
     isAdmin() ? "Pay" : "Send for approval",
     async () => {
       const a = ev($("f1").value);
       if (!(a > 0)) return $("f1").focus();
-      const p = S.parties.find((x) => x.id === id),
-        n = new Date();
+      const n = new Date();
       const t = {
         acc: $("f2").value,
         type: "out",
         amt: r2(a),
         note: $("f4").value.trim(),
-        cat:
-          p.type === "Supplier"
-            ? "Suppliers payment"
-            : p.type === "Contractor"
-              ? "Contractor’s payment"
-              : "Other",
+        ...to,
         mode: $("f3").value,
-        party: id,
         date: $("f5").value || today(),
         time:
           String(n.getHours()).padStart(2, "0") +

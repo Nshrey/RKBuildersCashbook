@@ -94,6 +94,7 @@ const Storage = (() => {
     cat: ["category", same, same],
     mode: ["mode", same, same],
     party: ["party", toRef, fromRef],
+    worker: ["worker", toRef, fromRef],
     src: ["source", toRef, fromRef],
   };
   function txToServer(d) {
@@ -183,10 +184,19 @@ const Storage = (() => {
           active: w.active,
         }))
         .sort(byName),
-      // att["2026-12-25"][worker id] = "P", "A", "H" or "OT"
+      // att["2026-12-25"][worker id] = "P" (full day), "H" (half day) or "A"
       att: all("attendance").reduce((att, a) => {
         (att[a.date] ||= {})[a.worker] = a.mark;
         return att;
+      }, {}),
+      // ot["2026-12-25"][worker id] = { hours, amt }, only where there is overtime
+      ot: all("attendance").reduce((ot, a) => {
+        if (a.ot_hours || a.ot_paise)
+          (ot[a.date] ||= {})[a.worker] = {
+            hours: a.ot_hours,
+            amt: a.ot_paise / 100,
+          };
+        return ot;
       }, {}),
       mats: all("materials")
         .map((m) => ({ id: m.id, name: m.name, unit: m.unit }))
@@ -467,7 +477,7 @@ const Storage = (() => {
   // Deleting a worker would delete their attendance too, so they are switched off.
   const removeWorker = (id) => update("workers", id, { active: false });
 
-  // mark: "P", "A", "H", "OT", or "" for no mark.
+  // mark: "P", "A", "H", or "" for no mark. Overtime on that day stays as it is.
   async function setAttendance(worker, date, mark) {
     if (mark) {
       // Replaces the mark if there already is one for this worker and day.
@@ -489,6 +499,21 @@ const Storage = (() => {
     for (const a of cache.attendance.values())
       if (a.worker === worker && a.date === date) drop("attendance", a.id);
   }
+
+  // The day needs a mark first; its overtime is part of the same record.
+  const setOvertime = async (worker, date, hours, amt) =>
+    keep(
+      "attendance",
+      await call(() =>
+        sb
+          .from("attendance")
+          .update({ ot_hours: hours, ot_paise: paise(amt), marked_by: me })
+          .eq("worker", worker)
+          .eq("date", date)
+          .select()
+          .single(),
+      ),
+    );
 
   // ---------------- materials ----------------
 
@@ -698,6 +723,7 @@ const Storage = (() => {
     addWorker,
     removeWorker,
     setAttendance,
+    setOvertime,
     addMaterial,
     deleteMaterial,
     addStockMove,

@@ -144,7 +144,9 @@ async function doSave(cont) {
     time: $("f6").value,
     photo: E.photo,
     mode: $("paycash")?.classList.contains("cash-active") ? "Cash" : ($("f8").value || "Cash"),
-    party: $("f9").value,
+    // The list holds vendors and workers; workers start with "w:".
+    party: $("f9").value.startsWith("w:") ? "" : $("f9").value,
+    worker: $("f9").value.startsWith("w:") ? $("f9").value.slice(2) : "",
   };
   const t = E.t;
   let changed = true;
@@ -274,6 +276,7 @@ function filteredTx(acc) {
           t.cat,
           (S.accounts.find((a) => a.id === t.acc) || {}).name,
           srcName(t.src),
+          payee(t)?.name,
           t.date,
           key,
           key ? fmtD(key) : "",
@@ -400,7 +403,10 @@ function setPayMode(mode) {
 }
 
 function bizFields(t) {
-  const par = `<label>Paid to / received from</label><select id="f9"><option value="">Nobody</option>${S.parties.map((p) => `<option value="${p.id}" ${t && t.party === p.id ? "selected" : ""}>${esc(p.name)} (${p.type})</option>`).join("")}</select>`;
+  const par = `<label>Paid to / received from</label><select id="f9"><option value="">Nobody</option>${S.parties.map((p) => `<option value="${p.id}" ${t && t.party === p.id ? "selected" : ""}>${esc(p.name)} (${p.type})</option>`).join("")}${S.labour
+    .filter((l) => l.active || (t && t.worker === l.id))
+    .map((l) => `<option value="w:${l.id}" ${t && t.worker === l.id ? "selected" : ""}>${esc(l.name)} (Labour)</option>`)
+    .join("")}</select>`;
   const current = t && MODES.includes(t.mode) ? t.mode : "Cash";
   const online = current !== "Cash";
   return (
@@ -418,7 +424,7 @@ function bizFields(t) {
 function txRow(t, sa) {
   const p = S.reqs.find((r) => r.tx === t.id),
     a = S.accounts.find((x) => x.id === t.acc) || {},
-    pt = S.parties.find((x) => x.id === t.party),
+    pt = payee(t),
     pd = t.status === "pending",
     lock = p || (pd && !isAdmin());
   const timeText = t.time

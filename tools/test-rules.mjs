@@ -273,6 +273,34 @@ async function main() {
   await must(add("attendance", M, mark(manager, "P")));
   r = await add("attendance", A, mark(admin, "A"));
   check("one mark per worker per day", !r.ok, r);
+  const day = (await list("attendance", "server", `worker=eq.${worker.id}`)).data[0];
+  r = await change("attendance", day.id, M, { ot_hours: 2.5, ot_paise: 30000, marked_by: manager.id });
+  check("a manager can enter overtime hours and amount", r.ok && r.row.ot_hours === 2.5 && r.row.ot_paise === 30000, r);
+  r = await change("attendance", day.id, ST, { ot_paise: 1, marked_by: staff.id });
+  check("staff can't enter overtime", !r.ok && (await get("attendance", day.id)).ot_paise === 30000, r);
+  r = await change("attendance", day.id, M, { ot_hours: 25, marked_by: manager.id });
+  check("overtime can't be over 24 hours", !r.ok, r);
+  r = await change("attendance", day.id, M, { ot_paise: -1, marked_by: manager.id });
+  check("or a negative amount", !r.ok, r);
+  r = await change("attendance", day.id, M, { mark: "A", marked_by: manager.id });
+  check("a day with overtime can't become absent", !r.ok, r);
+  r = await change("attendance", day.id, M, { mark: "OT", marked_by: manager.id });
+  check("the old overtime mark is gone", !r.ok, r);
+
+  // ---- paying a worker ----
+  r = await add("transactions", ST, entry(staff, { worker: worker.id }));
+  check("staff can ask to pay a worker", r.ok && r.row.status === "pending" && r.row.worker === worker.id, r);
+  const wagePayment = r.row;
+  r = await add("transactions", A, entry(admin, { worker: worker.id, party: party.id, status: "approved" }));
+  check("an entry can't name both a vendor and a worker", !r.ok, r);
+  r = await add("change_requests", ST, { transaction: wagePayment.id, action: "edit", requested_by: staff.id, status: "pending", proposed: { worker: null, party: party.id } });
+  check("a change request can move a payment from a worker to a vendor", r.ok, r);
+  r = await change("change_requests", r.row.id, A, { status: "approved" });
+  const moved = await get("transactions", wagePayment.id);
+  check("and approving it does that", r.ok && moved.worker === null && moved.party === party.id, r);
+  await must(change("transactions", wagePayment.id, A, { worker: worker.id, party: null }));
+  r = await remove("workers", worker.id, A);
+  check("a worker who has been paid can't be deleted", !r.ok && !!(await get("workers", worker.id)), r);
 
   // ---- stock ----
   const cement = await must(add("materials", M, { name: "Cement", unit: "bags" }));
@@ -448,7 +476,7 @@ async function twoFirms(one, siteOne, tables) {
 
   // Pointing to the other firm's records.
   const mine = (extra) => ({ ...entryOf(one.admin), project: siteOne.id, status: "approved", ...extra });
-  for (const [name, extra] of [["project", { project: project.id }], ["vendor", { party: party.id }], ["source", { source: source.id }]]) {
+  for (const [name, extra] of [["project", { project: project.id }], ["vendor", { party: party.id }], ["worker", { worker: worker.id }], ["source", { source: source.id }]]) {
     r = await add("transactions", A1, mine(extra));
     check(`an entry can't use another firm's ${name}`, !r.ok, r);
   }
@@ -465,7 +493,7 @@ async function twoFirms(one, siteOne, tables) {
   r = await rpc("change_project_members", A1, { project_id: project.id, add_ids: [], remove_ids: [two.staff.id] });
   check("another firm's project team can't be changed", (await get("projects", project.id)).members.includes(two.staff.id), r);
   const ownEntry = await must(add("transactions", one.staff.token, { ...mine(), created_by: one.staff.id, status: "pending" }));
-  for (const [name, proposed] of [["project", { project: project.id }], ["vendor", { party: party.id }]]) {
+  for (const [name, proposed] of [["project", { project: project.id }], ["vendor", { party: party.id }], ["worker", { worker: worker.id }]]) {
     r = await add("change_requests", one.staff.token, { transaction: ownEntry.id, action: "edit", proposed, requested_by: one.staff.id, status: "pending" });
     check(`a change request can't ask for another firm's ${name}`, !r.ok, r);
   }

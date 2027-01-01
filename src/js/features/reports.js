@@ -75,7 +75,7 @@ function exportDataRows() {
           Number(t.amt) || 0,
           t.cat || "",
           t.note || "",
-          (S.parties.find((p) => p.id === t.party) || {}).name || "",
+          payee(t)?.name || "",
           t.mode || "",
           srcName(t.src) || "",
           t.by || "",
@@ -218,7 +218,7 @@ function printProgressReport() {
     .filter((m) => m.received || m.used);
   const present = Object.values(S.att).reduce(
     (n, d) =>
-      n + Object.values(d || {}).filter((v) => v === "P" || v === "OT").length,
+      n + Object.values(d || {}).filter((v) => v === "P").length,
     0,
   );
   const escH = (x) =>
@@ -235,7 +235,7 @@ function printProgressReport() {
   <h2>Project-wise financial summary</h2>${table(["Project", "Cash In", "Cash Out", "Balance", "Entries"], projects.map((p) => `<tr><td>${escH(p.name)}</td><td class="num">${money(p.inc)}</td><td class="num">${money(p.out)}</td><td class="num">${money(p.balance)}</td><td>${p.count}</td></tr>`).join(""))}
   <h2>Vendor balances</h2>${table(["Vendor", "Type", "Billed", "Paid", "Outstanding"], vendors.map((v) => `<tr><td>${escH(v.name)}</td><td>${escH(v.type)}</td><td class="num">${money(v.billed)}</td><td class="num">${money(v.paid)}</td><td class="num">${money(v.due)}</td></tr>`).join(""))}
   <h2>Material stock snapshot</h2>${table(["Material", "Received", "Used", "Available"], mats.map((m) => `<tr><td>${escH(m.name)}</td><td>${nf(m.received)} ${escH(m.unit)}</td><td>${nf(m.used)} ${escH(m.unit)}</td><td>${nf(m.stock)} ${escH(m.unit)}</td></tr>`).join(""))}
-  <h2>Labour attendance snapshot</h2><p>Present / overtime marks recorded: <b>${present}</b>. This is a count of attendance marks across saved dates, not a unique worker count.</p>
+  <h2>Labour attendance snapshot</h2><p>Full-day marks recorded: <b>${present}</b>. This is a count of attendance marks across saved dates, not a unique worker count.</p>
   <div class="foot">This report is generated from records currently saved in this app. Vendor outstanding is calculated from bills less payments and should be reconciled with supplier statements.</div></body></html>`;
   const w = window.open("", "_blank");
   if (!w) {
@@ -270,7 +270,7 @@ function downloadReport() {
         t.amt,
         t.cat || "",
         t.note || "",
-        (S.parties.find((p) => p.id === t.party) || {}).name || "",
+        payee(t)?.name || "",
         t.mode || "",
         t.by || "",
       ]),

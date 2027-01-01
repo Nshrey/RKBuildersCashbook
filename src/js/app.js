@@ -94,6 +94,7 @@ function routeSnapshot() {
     acc: V.acc || null,
     party: V.party || null,
     mat: V.mat || null,
+    worker: V.worker || null,
   };
 }
 
@@ -111,11 +112,13 @@ function restoreRoute(st) {
     V.acc = st.acc || null;
     V.party = st.party || null;
     V.mat = st.mat || null;
+    V.worker = st.worker || null;
   } else {
     V.tab = "home";
     V.acc = null;
     V.party = null;
     V.mat = null;
+    V.worker = null;
   }
   render();
   window.scrollTo(0, 0);
@@ -126,6 +129,7 @@ function go(t) {
   V.acc = null;
   V.party = null;
   V.mat = null;
+  V.worker = null;
   pushRoute();
   render();
   window.scrollTo(0, 0);
@@ -169,8 +173,8 @@ function auditRow(x) {
       ? `${now.type === "in" ? "Cash In " : now.type === "out" ? "Cash Out " : ""}${money(now.amount_paise / 100)}${now.note ? " · " + now.note : ""}`
       : now.name || "";
   const value = (k, v) => {
-    if (k === "amount_paise") return money(v / 100);
-    const known = [S.accounts, S.team, S.parties, S.sources].flat();
+    if (k.endsWith("_paise")) return money(v / 100);
+    const known = [S.accounts, S.team, S.parties, S.labour, S.sources].flat();
     const one = (id) => known.find((r) => r.id === id)?.name || id;
     if (Array.isArray(v)) return v.map(one).join(", ") || "none";
     if (v && typeof v === "object") return JSON.stringify(v);
@@ -252,6 +256,8 @@ function render() {
         ? "acc"
         : t === "party" && V.party
           ? "party"
+          : t === "lab" && V.worker
+            ? "lab"
           : t === "mat" && V.mat
             ? "mat"
             : ["calc", "meas"].includes(t)
@@ -262,8 +268,10 @@ function render() {
       ? S.accounts.find((a) => a.id === V.acc).name
       : t === "party" && V.party && S.parties.find((p) => p.id === V.party)
         ? S.parties.find((p) => p.id === V.party).name
-        : T[t];
-  const detailed = (t === "acc" && V.acc) || (t === "party" && V.party) || (t === "mat" && V.mat);
+        : t === "lab" && V.worker && S.labour.find((l) => l.id === V.worker)
+          ? S.labour.find((l) => l.id === V.worker).name
+          : T[t];
+  const detailed = (t === "acc" && V.acc) || (t === "party" && V.party) || (t === "mat" && V.mat) || (t === "lab" && V.worker);
   $("app").className = "workspace";
   $("app").innerHTML = `${sidebarView(t)}
     <main class="main-area">

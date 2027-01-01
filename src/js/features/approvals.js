@@ -12,6 +12,7 @@ function changeLines(t, data) {
     cat: ["Category", String],
     mode: ["Payment", String],
     party: ["Paid to / from", (v) => S.parties.find((p) => p.id === v)?.name],
+    worker: ["Labour", (v) => S.labour.find((l) => l.id === v)?.name],
     src: ["Source", srcName],
     acc: ["Project", (v) => S.accounts.find((a) => a.id === v)?.name],
   };
@@ -68,7 +69,7 @@ function decisionButtons(t, request) {
 function reqView() {
   const line = (t) => {
     const a = S.accounts.find((x) => x.id === t.acc) || {},
-      pr = S.parties.find((x) => x.id === t.party);
+      pr = payee(t);
     return `<div class="row"><b>${t.type === "in" ? "Cash In" : "Cash Out"}</b><b class="${t.type}">${money(t.amt)}</b></div><div class="mute">${esc(a.name)}${pr ? " · " + esc(pr.name) : ""}${t.note ? " · " + esc(t.note) : ""} · by ${esc(t.by)} · ${fmtD(t.date)}</div>`;
   };
   const pt = pendT().filter(t => canAccessProject(t.acc));

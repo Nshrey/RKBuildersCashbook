@@ -59,7 +59,7 @@ function accView() {
 
 function navigateProject(id) {
   if (!canAccessProject(id)) return toast("You are not assigned to this project.");
-  V.tab = "acc"; V.acc = id; V.party = null; V.mat = null;
+  V.tab = "acc"; V.acc = id; V.party = null; V.mat = null; V.worker = null;
   pushRoute(); render(); window.scrollTo(0,0);
 }
 

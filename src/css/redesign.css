@@ -999,7 +999,7 @@ p {
 .page-view[data-view="party"][data-detail="false"],
 .page-view[data-view="mat"][data-detail="false"],
 .page-view[data-view="team"],
-.page-view[data-view="lab"] {
+.lab-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -1008,18 +1008,36 @@ p {
 .page-view[data-view="party"][data-detail="false"] > .card,
 .page-view[data-view="mat"][data-detail="false"] > .card,
 .page-view[data-view="team"] > .card,
-.page-view[data-view="lab"] > .card {
+.lab-cards > .card {
   margin: 0;
   min-height: 83px;
 }
-.page-view[data-view="lab"] > .card:nth-child(-n + 2),
-.page-view[data-view="lab"] > .mute,
 .page-view[data-view="mat"] > .mute,
 .page-view > .empty {
   grid-column: 1/-1;
 }
-.page-view[data-view="lab"] .sum {
-  min-height: auto;
+.lab-periods {
+  margin-bottom: 8px;
+}
+#lablist > .mute {
+  margin-top: 12px;
+}
+.sum .lab-totals {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 899px) {
+  .sum .lab-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* Room for the floating add button below the credits. */
+  .main-area:has(.fab) .credits {
+    padding-bottom: 58px;
+  }
 }
 .page-view[data-view="calc"],
 .page-view[data-view="meas"] {
@@ -1686,7 +1704,7 @@ label {
   .page-view[data-view="party"][data-detail="false"],
   .page-view[data-view="mat"][data-detail="false"],
   .page-view[data-view="team"],
-  .page-view[data-view="lab"] {
+  .lab-cards {
     grid-template-columns: 1fr;
     gap: 10px;
   }
